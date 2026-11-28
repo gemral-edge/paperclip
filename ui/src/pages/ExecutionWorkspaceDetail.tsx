@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { CopyText } from "../components/CopyText";
 import { ExecutionWorkspaceCloseDialog } from "../components/ExecutionWorkspaceCloseDialog";
+import { PageSkeleton } from "../components/PageSkeleton";
 import { executionWorkspacesApi } from "../api/execution-workspaces";
 import { issuesApi } from "../api/issues";
 import { projectsApi } from "../api/projects";
@@ -132,12 +133,8 @@ function buildWorkspacePatch(initialState: WorkspaceFormState, nextState: Worksp
 
 function validateForm(form: WorkspaceFormState) {
   const repoUrl = normalizeText(form.repoUrl);
-  if (repoUrl) {
-    try {
-      new URL(repoUrl);
-    } catch {
-      return "Repo URL must be a valid URL.";
-    }
+  if (repoUrl && !isSafeExternalUrl(repoUrl)) {
+    return "Repo URL must be a valid http:// or https:// URL.";
   }
 
   if (!form.inheritRuntime) {
@@ -343,12 +340,22 @@ export function ExecutionWorkspaceDetail() {
     },
   });
 
-  if (workspaceQuery.isLoading) return <p className="text-sm text-muted-foreground">Loading workspace…</p>;
+  if (workspaceQuery.isLoading) return <PageSkeleton variant="detail" />;
   if (workspaceQuery.error) {
     return (
-      <p className="text-sm text-destructive">
-        {workspaceQuery.error instanceof Error ? workspaceQuery.error.message : "Failed to load workspace"}
-      </p>
+      <div role="alert" className="mx-auto max-w-5xl rounded-xl border border-destructive/30 bg-destructive/5 p-5 space-y-3">
+        <p className="text-sm font-medium text-destructive">
+          {workspaceQuery.error instanceof Error ? workspaceQuery.error.message : "Failed to load workspace"}
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={() => workspaceQuery.refetch()}>
+            Retry
+          </Button>
+          <Button variant="ghost" size="sm" asChild>
+            <Link to="/projects">Back to projects</Link>
+          </Button>
+        </div>
+      </div>
     );
   }
   if (!workspace || !form || !initialState) return null;
@@ -575,7 +582,7 @@ export function ExecutionWorkspaceDetail() {
                 >
                   Reset
                 </Button>
-                {errorMessage ? <p className="text-sm text-destructive">{errorMessage}</p> : null}
+                {errorMessage ? <p role="alert" className="text-sm text-destructive">{errorMessage}</p> : null}
                 {!errorMessage && runtimeActionMessage ? <p className="text-sm text-muted-foreground">{runtimeActionMessage}</p> : null}
                 {!errorMessage && !isDirty ? <p className="text-sm text-muted-foreground">No unsaved changes.</p> : null}
               </div>
@@ -726,11 +733,13 @@ export function ExecutionWorkspaceDetail() {
                           <div className="text-sm font-medium">{service.serviceName}</div>
                           <div className="text-xs text-muted-foreground">{service.status} · {service.lifecycle}</div>
                           <div className="space-y-1 text-xs text-muted-foreground">
-                            {service.url ? (
+                            {service.url && isSafeExternalUrl(service.url) ? (
                               <a href={service.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:underline">
                                 {service.url}
-                                <ExternalLink className="h-3.5 w-3.5" />
+                                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                               </a>
+                            ) : service.url ? (
+                              <MonoValue value={service.url} copy />
                             ) : null}
                             {service.port ? <div>Port {service.port}</div> : null}
                             {service.command ? <MonoValue value={service.command} copy /> : null}
@@ -760,11 +769,16 @@ export function ExecutionWorkspaceDetail() {
               {workspaceOperationsQuery.isLoading ? (
                 <p className="text-sm text-muted-foreground">Loading workspace operations…</p>
               ) : workspaceOperationsQuery.error ? (
-                <p className="text-sm text-destructive">
-                  {workspaceOperationsQuery.error instanceof Error
-                    ? workspaceOperationsQuery.error.message
-                    : "Failed to load workspace operations."}
-                </p>
+                <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+                  <span>
+                    {workspaceOperationsQuery.error instanceof Error
+                      ? workspaceOperationsQuery.error.message
+                      : "Failed to load workspace operations."}
+                  </span>
+                  <Button type="button" variant="outline" size="sm" onClick={() => workspaceOperationsQuery.refetch()}>
+                    Retry
+                  </Button>
+                </div>
               ) : workspaceOperationsQuery.data && workspaceOperationsQuery.data.length > 0 ? (
                 <div className="space-y-3">
                   {workspaceOperationsQuery.data.slice(0, 6).map((operation) => (
@@ -809,11 +823,16 @@ export function ExecutionWorkspaceDetail() {
           {linkedIssuesQuery.isLoading ? (
             <p className="text-sm text-muted-foreground">Loading linked issues…</p>
           ) : linkedIssuesQuery.error ? (
-            <p className="text-sm text-destructive">
-              {linkedIssuesQuery.error instanceof Error
-                ? linkedIssuesQuery.error.message
-                : "Failed to load linked issues."}
-            </p>
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+              <span>
+                {linkedIssuesQuery.error instanceof Error
+                  ? linkedIssuesQuery.error.message
+                  : "Failed to load linked issues."}
+              </span>
+              <Button type="button" variant="outline" size="sm" onClick={() => linkedIssuesQuery.refetch()}>
+                Retry
+              </Button>
+            </div>
           ) : linkedIssues.length > 0 ? (
             <div className="-mx-1 flex gap-3 overflow-x-auto px-1 pb-1">
               {linkedIssues.map((issue) => (

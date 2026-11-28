@@ -18,6 +18,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { PageSkeleton } from "@/components/PageSkeleton";
 import {
   Dialog,
   DialogContent,
@@ -80,10 +81,11 @@ export function PluginManager() {
     ]);
   }, [selectedCompany?.name, setBreadcrumbs]);
 
-  const { data: plugins, isLoading, error } = useQuery({
+  const pluginsQuery = useQuery({
     queryKey: queryKeys.plugins.all,
     queryFn: () => pluginsApi.list(),
   });
+  const { data: plugins, isLoading, error } = pluginsQuery;
 
   const examplesQuery = useQuery({
     queryKey: queryKeys.plugins.examples,
@@ -155,58 +157,82 @@ export function PluginManager() {
     [installedPlugins]
   );
 
-  if (isLoading) return <div className="p-4 text-sm text-muted-foreground">Loading plugins...</div>;
-  if (error) return <div className="p-4 text-sm text-destructive">Failed to load plugins.</div>;
+  if (isLoading) return <PageSkeleton variant="list" />;
+  if (error) {
+    return (
+      <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+        <span>{error instanceof Error ? error.message : "Failed to load plugins."}</span>
+        <Button type="button" variant="outline" size="sm" onClick={() => pluginsQuery.refetch()}>
+          Retry
+        </Button>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 max-w-5xl">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <Puzzle className="h-6 w-6 text-muted-foreground" />
+          <Puzzle className="h-6 w-6 text-muted-foreground" aria-hidden="true" />
           <h1 className="text-xl font-semibold">Plugin Manager</h1>
         </div>
         
-        <Dialog open={installDialogOpen} onOpenChange={setInstallDialogOpen}>
+        <Dialog
+          open={installDialogOpen}
+          onOpenChange={(open) => {
+            setInstallDialogOpen(open);
+            if (!open) setInstallPackage("");
+          }}
+        >
           <DialogTrigger asChild>
-            <Button size="sm" className="gap-2">
-              <Plus className="h-4 w-4" />
+            <Button type="button" size="sm" className="gap-2">
+              <Plus className="h-4 w-4" aria-hidden="true" />
               Install Plugin
             </Button>
           </DialogTrigger>
           <DialogContent>
-            <DialogHeader>
-              <DialogTitle>Install Plugin</DialogTitle>
-              <DialogDescription>
-                Enter the npm package name of the plugin you wish to install.
-              </DialogDescription>
-            </DialogHeader>
-            <div className="grid gap-4 py-4">
-              <div className="grid gap-2">
-                <Label htmlFor="packageName">npm Package Name</Label>
-                <Input
-                  id="packageName"
-                  placeholder="@paperclipai/plugin-example"
-                  value={installPackage}
-                  onChange={(e) => setInstallPackage(e.target.value)}
-                />
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const pkg = installPackage.trim();
+                if (!pkg || installMutation.isPending) return;
+                installMutation.mutate({ packageName: pkg });
+              }}
+            >
+              <DialogHeader>
+                <DialogTitle>Install Plugin</DialogTitle>
+                <DialogDescription>
+                  Enter the npm package name of the plugin you wish to install.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="grid gap-4 py-4">
+                <div className="grid gap-2">
+                  <Label htmlFor="packageName">npm Package Name</Label>
+                  <Input
+                    id="packageName"
+                    placeholder="@paperclipai/plugin-example"
+                    value={installPackage}
+                    onChange={(e) => setInstallPackage(e.target.value)}
+                  />
+                </div>
               </div>
-            </div>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setInstallDialogOpen(false)}>Cancel</Button>
-              <Button
-                onClick={() => installMutation.mutate({ packageName: installPackage })}
-                disabled={!installPackage || installMutation.isPending}
-              >
-                {installMutation.isPending ? "Installing..." : "Install"}
-              </Button>
-            </DialogFooter>
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setInstallDialogOpen(false)}>Cancel</Button>
+                <Button
+                  type="submit"
+                  disabled={!installPackage.trim() || installMutation.isPending}
+                >
+                  {installMutation.isPending ? "Installing..." : "Install"}
+                </Button>
+              </DialogFooter>
+            </form>
           </DialogContent>
         </Dialog>
       </div>
 
       <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3">
         <div className="flex items-start gap-3">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
           <div className="space-y-1 text-sm">
             <p className="font-medium text-foreground">Plugins are alpha.</p>
             <p className="text-muted-foreground">
@@ -218,7 +244,7 @@ export function PluginManager() {
 
       <section className="space-y-3">
         <div className="flex items-center gap-2">
-          <FlaskConical className="h-5 w-5 text-muted-foreground" />
+          <FlaskConical className="h-5 w-5 text-muted-foreground" aria-hidden="true" />
           <h2 className="text-base font-semibold">Available Plugins</h2>
           <Badge variant="outline">Examples</Badge>
         </div>
@@ -226,7 +252,12 @@ export function PluginManager() {
         {examplesQuery.isLoading ? (
           <div className="text-sm text-muted-foreground">Loading bundled examples...</div>
         ) : examplesQuery.error ? (
-          <div className="text-sm text-destructive">Failed to load bundled examples.</div>
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+            <span>Failed to load bundled examples.</span>
+            <Button type="button" variant="outline" size="sm" onClick={() => examplesQuery.refetch()}>
+              Retry
+            </Button>
+          </div>
         ) : examples.length === 0 ? (
           <div className="rounded-md border border-dashed px-4 py-3 text-sm text-muted-foreground">
             No bundled example plugins were found in this checkout.
@@ -249,8 +280,8 @@ export function PluginManager() {
                         <Badge variant="outline">Example</Badge>
                         {installedPlugin ? (
                           <Badge
-                            variant={installedPlugin.status === "ready" ? "default" : "secondary"}
-                            className={installedPlugin.status === "ready" ? "bg-green-600 hover:bg-green-700" : ""}
+                            variant={installedPlugin.status === "ready" ? "outline" : "secondary"}
+                            className={installedPlugin.status === "ready" ? "border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" : ""}
                           >
                             {installedPlugin.status}
                           </Badge>
@@ -266,6 +297,7 @@ export function PluginManager() {
                         <>
                           {installedPlugin.status !== "ready" && (
                             <Button
+                              type="button"
                               variant="outline"
                               size="sm"
                               disabled={enableMutation.isPending}
@@ -282,6 +314,7 @@ export function PluginManager() {
                         </>
                       ) : (
                         <Button
+                          type="button"
                           size="sm"
                           disabled={installPending || installMutation.isPending}
                           onClick={() =>
@@ -378,22 +411,24 @@ export function PluginManager() {
                         <Badge
                           variant={
                             plugin.status === "ready"
-                              ? "default"
+                              ? "outline"
                               : plugin.status === "error"
                                 ? "destructive"
                               : "secondary"
                           }
                           className={cn(
                             "shrink-0",
-                            plugin.status === "ready" ? "bg-green-600 hover:bg-green-700" : ""
+                            plugin.status === "ready" ? "border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" : ""
                           )}
                         >
                           {plugin.status}
                         </Badge>
                         <Button
+                          type="button"
                           variant="outline"
                           size="icon-sm"
                           className="h-8 w-8"
+                          aria-label={plugin.status === "ready" ? `Disable ${plugin.manifestJson.displayName ?? plugin.packageName}` : `Enable ${plugin.manifestJson.displayName ?? plugin.packageName}`}
                           title={plugin.status === "ready" ? "Disable" : "Enable"}
                           onClick={() => {
                             if (plugin.status === "ready") {
@@ -404,12 +439,14 @@ export function PluginManager() {
                           }}
                           disabled={enableMutation.isPending || disableMutation.isPending}
                         >
-                          <Power className={cn("h-4 w-4", plugin.status === "ready" ? "text-green-600" : "")} />
+                          <Power className={cn("h-4 w-4", plugin.status === "ready" ? "text-emerald-700 dark:text-emerald-400" : "")} aria-hidden="true" />
                         </Button>
                         <Button
+                          type="button"
                           variant="outline"
                           size="icon-sm"
                           className="h-8 w-8 text-destructive hover:text-destructive"
+                          aria-label={`Uninstall ${plugin.manifestJson.displayName ?? plugin.packageName}`}
                           title="Uninstall"
                           onClick={() => {
                             setUninstallPluginId(plugin.id);
@@ -417,12 +454,12 @@ export function PluginManager() {
                           }}
                           disabled={uninstallMutation.isPending}
                         >
-                          <Trash className="h-4 w-4" />
+                          <Trash className="h-4 w-4" aria-hidden="true" />
                         </Button>
                       </div>
                       <Button variant="outline" size="sm" className="mt-2 h-8" asChild>
                         <Link to={`/instance/settings/plugins/${plugin.id}`}>
-                          <Settings className="h-4 w-4" />
+                          <Settings className="h-4 w-4" aria-hidden="true" />
                           Configure
                         </Link>
                       </Button>

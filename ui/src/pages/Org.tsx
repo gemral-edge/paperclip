@@ -8,6 +8,7 @@ import { queryKeys } from "../lib/queryKeys";
 import { StatusBadge } from "../components/StatusBadge";
 import { EmptyState } from "../components/EmptyState";
 import { PageSkeleton } from "../components/PageSkeleton";
+import { Button } from "@/components/ui/button";
 import { ChevronRight, GitBranch } from "lucide-react";
 import { cn } from "../lib/utils";
 
@@ -43,45 +44,50 @@ function OrgTreeNode({
 
   return (
     <div>
-      <Link
-        to={hrefFn(node.id)}
-        className="flex items-center gap-2 px-3 py-2 rounded-md text-sm transition-colors cursor-pointer hover:bg-accent/50 no-underline text-inherit"
+      <div
+        className="flex items-center gap-2 px-3 py-1.5 rounded-md text-sm transition-colors hover:bg-accent/50"
         style={{ paddingLeft: `${depth * 16 + 12}px` }}
       >
         {hasChildren ? (
           <button
-            className="p-0.5"
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              setExpanded(!expanded);
-            }}
+            type="button"
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            aria-expanded={expanded}
+            aria-label={`${expanded ? "Collapse" : "Expand"} ${node.name} reports`}
+            onClick={() => setExpanded(!expanded)}
           >
             <ChevronRight
-              className={cn("h-3 w-3 transition-transform", expanded && "rotate-90")}
+              aria-hidden="true"
+              className={cn("h-3.5 w-3.5 transition-transform", expanded && "rotate-90")}
             />
           </button>
         ) : (
-          <span className="w-4" />
+          <span className="w-7 shrink-0" aria-hidden="true" />
         )}
-        <span
-          className={cn(
-            "h-2 w-2 rounded-full shrink-0",
-            node.status === "active"
-              ? "bg-green-400"
-              : node.status === "paused"
-                ? "bg-yellow-400"
-                : node.status === "pending_approval"
-                  ? "bg-amber-400"
-                : node.status === "error"
-                  ? "bg-red-400"
-                  : "bg-neutral-400"
-          )}
-        />
-        <span className="font-medium flex-1">{node.name}</span>
-        <span className="text-xs text-muted-foreground">{node.role}</span>
-        <StatusBadge status={node.status} />
-      </Link>
+        <Link
+          to={hrefFn(node.id)}
+          className="flex flex-1 min-w-0 items-center gap-2 py-1 no-underline text-inherit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
+        >
+          <span
+            aria-hidden="true"
+            className={cn(
+              "h-2 w-2 rounded-full shrink-0",
+              node.status === "active"
+                ? "bg-green-400"
+                : node.status === "paused"
+                  ? "bg-yellow-400"
+                  : node.status === "pending_approval"
+                    ? "bg-amber-400"
+                    : node.status === "error"
+                      ? "bg-red-400"
+                      : "bg-neutral-400"
+            )}
+          />
+          <span className="font-medium flex-1 truncate">{node.name}</span>
+          <span className="text-xs text-muted-foreground shrink-0">{node.role}</span>
+          <StatusBadge status={node.status} />
+        </Link>
+      </div>
       {hasChildren && expanded && (
         <OrgTree nodes={node.reports} depth={depth + 1} hrefFn={hrefFn} />
       )}
@@ -97,7 +103,7 @@ export function Org() {
     setBreadcrumbs([{ label: "Org Chart" }]);
   }, [setBreadcrumbs]);
 
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: queryKeys.org(selectedCompanyId!),
     queryFn: () => agentsApi.org(selectedCompanyId!),
     enabled: !!selectedCompanyId,
@@ -113,9 +119,16 @@ export function Org() {
 
   return (
     <div className="space-y-4">
-      {error && <p className="text-sm text-destructive">{error.message}</p>}
+      {error && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+          <span>{error instanceof Error ? error.message : "Failed to load org chart."}</span>
+          <Button type="button" variant="outline" size="sm" onClick={() => refetch()}>
+            Retry
+          </Button>
+        </div>
+      )}
 
-      {data && data.length === 0 && (
+      {!error && data && data.length === 0 && (
         <EmptyState
           icon={GitBranch}
           message="No agents in the organization. Create agents to build your org chart."
@@ -123,7 +136,7 @@ export function Org() {
       )}
 
       {data && data.length > 0 && (
-        <div className="border border-border py-1">
+        <div className="border border-border py-1 rounded-md">
           <OrgTree nodes={data} hrefFn={(id) => `/agents/${id}`} />
         </div>
       )}
