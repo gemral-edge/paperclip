@@ -8,6 +8,7 @@ import { PluginSlotMount, usePluginSlots } from "@/plugins/slots";
 import { pluginsApi } from "@/api/plugins";
 import { queryKeys } from "@/lib/queryKeys";
 import { Button } from "@/components/ui/button";
+import { QueryErrorState } from "@/components/QueryErrorState";
 import { Badge } from "@/components/ui/badge";
 import {
   Card,
@@ -64,7 +65,7 @@ export function PluginSettings() {
   const { companyPrefix, pluginId } = useParams<{ companyPrefix?: string; pluginId: string }>();
   const [activeTab, setActiveTab] = useState<"configuration" | "status">("configuration");
 
-  const { data: plugin, isLoading: pluginLoading } = useQuery({
+  const { data: plugin, isLoading: pluginLoading, error: pluginError, refetch: refetchPlugin } = useQuery({
     queryKey: queryKeys.plugins.detail(pluginId!),
     queryFn: () => pluginsApi.get(pluginId!),
     enabled: !!pluginId,
@@ -128,6 +129,22 @@ export function PluginSettings() {
 
   if (pluginLoading) {
     return <div className="p-4 text-sm text-muted-foreground">Loading plugin details...</div>;
+  }
+
+  if (pluginError) {
+    return (
+      <QueryErrorState
+        className="max-w-5xl"
+        error={pluginError}
+        fallbackMessage="Failed to load plugin details."
+        onRetry={() => void refetchPlugin()}
+        extraAction={
+          <Button variant="ghost" size="sm" asChild>
+            <Link to="/instance/settings/plugins">Back to plugins</Link>
+          </Button>
+        }
+      />
+    );
   }
 
   if (!plugin) {
@@ -684,6 +701,7 @@ function PluginConfigForm({ pluginId, schema, initialValues, isLoading, pluginSt
       {/* Status messages */}
       {saveMessage && (
         <div
+          role={saveMessage.type === "error" ? "alert" : "status"}
           className={`text-sm p-2 rounded border ${
             saveMessage.type === "success"
               ? "text-green-700 bg-green-50 border-green-200 dark:text-green-400 dark:bg-green-950/30 dark:border-green-900"
@@ -696,6 +714,7 @@ function PluginConfigForm({ pluginId, schema, initialValues, isLoading, pluginSt
 
       {testResult && (
         <div
+          role={testResult.type === "error" ? "alert" : "status"}
           className={`text-sm p-2 rounded border ${
             testResult.type === "success"
               ? "text-green-700 bg-green-50 border-green-200 dark:text-green-400 dark:bg-green-950/30 dark:border-green-900"

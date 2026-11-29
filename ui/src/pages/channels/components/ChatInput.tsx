@@ -207,14 +207,14 @@ export function ChatInput({ onSend, channelName, threadId, threadType, replyTo, 
     <div className="border-t px-3 py-2">
       {/* Send error banner — cùng khuôn với uploadError bên dưới (25/07) */}
       {sendError && (
-        <div className="flex items-center gap-2 mb-2 px-2 py-1.5 rounded-lg bg-destructive/10 border border-destructive/30 text-destructive text-[11px]">
+        <div role="alert" className="flex items-center gap-2 mb-2 px-2 py-1.5 rounded-lg bg-destructive/10 border border-destructive/30 text-destructive text-[11px]">
           <span className="flex-1 min-w-0">⚠️ {sendError}</span>
           <button onClick={() => setSendError(null)} className="shrink-0 hover:opacity-70" title="Đóng">✕</button>
         </div>
       )}
       {/* Upload error banner — không còn nuốt lỗi im lặng khi gửi ảnh/file thất bại */}
       {uploadError && (
-        <div className="flex items-center gap-2 mb-2 px-2 py-1.5 rounded-lg bg-destructive/10 border border-destructive/30 text-destructive text-[11px]">
+        <div role="alert" className="flex items-center gap-2 mb-2 px-2 py-1.5 rounded-lg bg-destructive/10 border border-destructive/30 text-destructive text-[11px]">
           <span className="flex-1 min-w-0">⚠️ {uploadError}</span>
           <button onClick={() => setUploadError(null)} className="shrink-0 hover:opacity-70" title="Đóng">✕</button>
         </div>

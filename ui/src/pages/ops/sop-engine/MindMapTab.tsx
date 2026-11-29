@@ -10,6 +10,7 @@
 
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { QueryErrorState } from '@/components/QueryErrorState';
 import ForceGraph3D from '@/components/knowledge-graph/ForceGraph3D';
 import { GRAPH_PRESETS } from '@/components/knowledge-graph/GraphStylePanel';
 import {
@@ -186,8 +187,12 @@ export default function MindMapTab() {
               <span className="ml-2 text-sm text-muted-foreground">Loading graph...</span>
             </div>
           ) : query.isError ? (
-            <div className="absolute inset-0 flex items-center justify-center text-destructive">
-              Error loading graph data
+            <div className="absolute inset-0 flex items-center justify-center p-4">
+              <QueryErrorState
+                error={query.error}
+                fallbackMessage="Error loading graph data"
+                onRetry={() => void query.refetch()}
+              />
             </div>
           ) : filteredEntities.length === 0 ? (
             <div className="absolute inset-0 flex items-center justify-center text-muted-foreground">

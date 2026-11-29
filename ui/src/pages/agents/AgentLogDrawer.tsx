@@ -524,9 +524,16 @@ export function AgentLogDrawer({ open, onClose, agentSlug, sessionId, contextLab
   const [autoRefresh, setAutoRefresh] = useState(true);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  const { data, isLoading, isFetching, refetch } = useQuery<LogResponse>({
+  const { data, isLoading, isFetching, error, refetch } = useQuery<LogResponse>({
     queryKey: ['agent-log', agentSlug, sessionId],
-    queryFn: async () => { const p = new URLSearchParams(); p.set('limit', '200'); if (sessionId) p.set('session_id', sessionId); return (await fetch(`/api/channels/agent-configs/sessions/${agentSlug}/log?${p}`)).json(); },
+    queryFn: async () => {
+      const p = new URLSearchParams();
+      p.set('limit', '200');
+      if (sessionId) p.set('session_id', sessionId);
+      const resp = await fetch(`/api/channels/agent-configs/sessions/${agentSlug}/log?${p}`);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      return resp.json();
+    },
     enabled: open, refetchInterval: autoRefresh && open ? 3000 : false,
   });
 
@@ -592,8 +599,16 @@ export function AgentLogDrawer({ open, onClose, agentSlug, sessionId, contextLab
         {/* Transcript */}
         <div ref={scrollRef} className="flex-1 overflow-auto px-6 py-3">
           {isLoading && <div className="flex items-center justify-center py-16 text-muted-foreground"><Loader2 className="h-5 w-5 animate-spin mr-2" /><span className="text-sm">Loading...</span></div>}
-          {!isLoading && data?.error && <div className="py-12 text-center"><CircleAlert className="h-5 w-5 mx-auto mb-2 text-destructive/60" /><p className="text-sm text-destructive">{data.error}</p></div>}
-          {!isLoading && !data?.error && turns.length === 0 && <div className="py-12 text-center text-muted-foreground/40"><p className="text-sm">No events.</p></div>}
+          {!isLoading && (error || data?.error) && (
+            <div role="alert" className="py-12 text-center space-y-2">
+              <CircleAlert className="h-5 w-5 mx-auto text-destructive/60" />
+              <p className="text-sm text-destructive">{error instanceof Error ? error.message : data?.error}</p>
+              <Button type="button" size="sm" variant="outline" onClick={() => void refetch()}>
+                Retry
+              </Button>
+            </div>
+          )}
+          {!isLoading && !error && !data?.error && turns.length === 0 && <div className="py-12 text-center text-muted-foreground/40"><p className="text-sm">No events.</p></div>}
           {/* Session Invocation — Paperclip runs style */}
           {turns.length > 0 && (invocation.sessionId || invocation.cwd || invocation.additionalContext || data?.sessionId) && (
             <div className="mb-3">

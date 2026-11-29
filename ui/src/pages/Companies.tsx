@@ -9,6 +9,7 @@ import { formatCents, relativeTime } from "../lib/utils";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "../components/EmptyState";
+import { QueryErrorState } from "../components/QueryErrorState";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -37,6 +38,7 @@ export function Companies() {
     setSelectedCompanyId,
     loading,
     error,
+    reloadCompanies,
   } = useCompany();
   const { openOnboarding } = useDialog();
   const { setBreadcrumbs } = useBreadcrumbs();
@@ -110,7 +112,13 @@ export function Companies() {
 
       <div className="min-h-6 space-y-1">
         {loading && <p className="text-sm text-muted-foreground">Loading companies...</p>}
-        {error && <p role="alert" className="text-sm text-destructive">{error.message}</p>}
+        {error && (
+          <QueryErrorState
+            error={error}
+            fallbackMessage="Failed to load companies."
+            onRetry={() => void reloadCompanies()}
+          />
+        )}
         {mutationError && <p role="alert" className="text-sm text-destructive">{mutationError}</p>}
       </div>
 

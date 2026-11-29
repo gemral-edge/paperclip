@@ -32,6 +32,7 @@ import {
   type AgentConfig,
 } from "@/api/agentConfigs";
 import { Button } from "@/components/ui/button";
+import { QueryErrorState } from "@/components/QueryErrorState";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -53,7 +54,7 @@ export function AgentListPage() {
   const qc = useQueryClient();
   const [deleteSlug, setDeleteSlug] = useState<string | null>(null);
 
-  const { data: agents = [], isLoading } = useQuery({
+  const { data: agents = [], isLoading, error: agentsError, refetch: refetchAgents } = useQuery({
     queryKey: ["agent-configs"],
     queryFn: agentConfigsApi.fetchAll,
   });
@@ -144,8 +145,18 @@ export function AgentListPage() {
         </div>
       )}
 
+      {/* Error */}
+      {!isLoading && agentsError && (
+        <QueryErrorState
+          error={agentsError}
+          fallbackMessage="Không tải được danh sách agent."
+          retryLabel="Thử lại"
+          onRetry={() => void refetchAgents()}
+        />
+      )}
+
       {/* Empty */}
-      {!isLoading && agents.length === 0 && (
+      {!isLoading && !agentsError && agents.length === 0 && (
         <div className="border border-dashed rounded-lg p-8 text-center">
           <Bot className="h-8 w-8 mx-auto text-muted-foreground mb-2 opacity-50" />
           <p className="text-muted-foreground text-sm">Chưa có agent nào được cấu hình</p>
@@ -338,7 +349,7 @@ function DeleteConfirm({
           Hành động này không thể hoàn tác.
         </p>
         {error && (
-          <p className="text-sm text-destructive">{error}</p>
+          <p role="alert" className="text-sm text-destructive">{error}</p>
         )}
         <div className="flex justify-end gap-2">
           <Button variant="outline" size="sm" onClick={onCancel} disabled={isDeleting}>

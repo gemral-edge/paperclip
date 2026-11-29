@@ -5,6 +5,7 @@ import { accessApi } from "../api/access";
 import { authApi } from "../api/auth";
 import { queryKeys } from "../lib/queryKeys";
 import { Button } from "@/components/ui/button";
+import { QueryErrorState } from "../components/QueryErrorState";
 
 export function BoardClaimPage() {
   const queryClient = useQueryClient();
@@ -41,7 +42,7 @@ export function BoardClaimPage() {
   });
 
   if (!token || !code) {
-    return <div className="mx-auto max-w-xl py-10 text-sm text-destructive">Invalid board claim URL.</div>;
+    return <div role="alert" className="mx-auto max-w-xl py-10 text-sm text-destructive">Invalid board claim URL.</div>;
   }
 
   if (statusQuery.isLoading || sessionQuery.isLoading) {
@@ -51,11 +52,14 @@ export function BoardClaimPage() {
   if (statusQuery.error) {
     return (
       <div className="mx-auto max-w-xl py-10">
-        <div className="rounded-lg border border-border bg-card p-6">
+        <div role="alert" className="rounded-lg border border-border bg-card p-6">
           <h1 className="text-lg font-semibold">Claim challenge unavailable</h1>
-          <p className="mt-2 text-sm text-muted-foreground">
+          <p className="mt-2 text-sm text-destructive">
             {statusQuery.error instanceof Error ? statusQuery.error.message : "Challenge is invalid or expired."}
           </p>
+          <Button type="button" variant="outline" size="sm" className="mt-4" onClick={() => void statusQuery.refetch()}>
+            Retry
+          </Button>
         </div>
       </div>
     );
@@ -63,7 +67,13 @@ export function BoardClaimPage() {
 
   const status = statusQuery.data;
   if (!status) {
-    return <div className="mx-auto max-w-xl py-10 text-sm text-destructive">Claim challenge unavailable.</div>;
+    return (
+      <QueryErrorState
+        className="mx-auto max-w-xl my-10"
+        error="Claim challenge unavailable."
+        onRetry={() => void statusQuery.refetch()}
+      />
+    );
   }
 
   if (status.status === "claimed") {
@@ -107,7 +117,7 @@ export function BoardClaimPage() {
         </p>
 
         {claimMutation.error && (
-          <p className="mt-3 text-sm text-destructive">
+          <p role="alert" className="mt-3 text-sm text-destructive">
             {claimMutation.error instanceof Error ? claimMutation.error.message : "Failed to claim board ownership"}
           </p>
         )}

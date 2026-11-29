@@ -159,12 +159,12 @@ export function ConversationChat() {
             transcript đang đọc bị thay bằng màn lỗi. */}
         {messagesError && messages.length === 0 && (
           <div className="flex items-center justify-center h-full">
-            <div className="text-center px-6">
+            <div role="alert" className="text-center px-6">
               <p className="text-sm text-destructive">Không tải được tin nhắn của hội thoại này.</p>
               <p className="text-xs text-muted-foreground mt-1">
                 Hội thoại vẫn còn trên hệ thống — đây là lỗi khi đọc, không phải hội thoại trống.
               </p>
-              <Button variant="outline" size="sm" className="mt-2" onClick={() => refetchMessages()}>
+              <Button type="button" variant="outline" size="sm" className="mt-2" onClick={() => refetchMessages()}>
                 Thử lại
               </Button>
             </div>
@@ -172,7 +172,7 @@ export function ConversationChat() {
         )}
 
         {messagesError && messages.length > 0 && (
-          <div className="mb-2 text-[11px] text-muted-foreground text-center">Mất kết nối — đang thử lại…</div>
+          <div role="alert" className="mb-2 text-[11px] text-muted-foreground text-center">Mất kết nối — đang thử lại…</div>
         )}
 
         {!messagesLoading && !messagesError && sorted.length === 0 && (
@@ -254,7 +254,7 @@ export function ConversationChat() {
       {/* Input */}
       <div className="p-3 border-t shrink-0">
         {sendMut.isError && (
-          <p className="text-xs text-destructive mb-2">
+          <p role="alert" className="text-xs text-destructive mb-2">
             Gửi thất bại: {sendMut.error instanceof Error ? sendMut.error.message : "Lỗi không xác định"}
           </p>
         )}

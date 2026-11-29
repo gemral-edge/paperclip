@@ -5,6 +5,7 @@ import { instanceSettingsApi } from "@/api/instanceSettings";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { queryKeys } from "../lib/queryKeys";
 import { cn } from "../lib/utils";
+import { QueryErrorState } from "../components/QueryErrorState";
 
 export function InstanceExperimentalSettings() {
   const { setBreadcrumbs } = useBreadcrumbs();
@@ -44,11 +45,12 @@ export function InstanceExperimentalSettings() {
 
   if (experimentalQuery.error) {
     return (
-      <div className="text-sm text-destructive">
-        {experimentalQuery.error instanceof Error
-          ? experimentalQuery.error.message
-          : "Failed to load experimental settings."}
-      </div>
+      <QueryErrorState
+        className="max-w-4xl"
+        error={experimentalQuery.error}
+        fallbackMessage="Failed to load experimental settings."
+        onRetry={() => void experimentalQuery.refetch()}
+      />
     );
   }
 
@@ -68,7 +70,7 @@ export function InstanceExperimentalSettings() {
       </div>
 
       {actionError && (
-        <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+        <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
           {actionError}
         </div>
       )}

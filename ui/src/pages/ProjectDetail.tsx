@@ -22,6 +22,7 @@ import { StatusBadge } from "../components/StatusBadge";
 import { BudgetPolicyCard } from "../components/BudgetPolicyCard";
 import { ExecutionWorkspaceCloseDialog } from "../components/ExecutionWorkspaceCloseDialog";
 import { IssuesList } from "../components/IssuesList";
+import { QueryErrorState } from "../components/QueryErrorState";
 import { PageSkeleton } from "../components/PageSkeleton";
 import { PageTabBar } from "../components/PageTabBar";
 import { buildProjectWorkspaceSummaries } from "../lib/project-workspaces-tab";
@@ -180,7 +181,7 @@ function ProjectIssuesList({ projectId, companyId }: { projectId: string; compan
     return ids;
   }, [liveRuns]);
 
-  const { data: issues, isLoading, error } = useQuery({
+  const { data: issues, isLoading, error, refetch } = useQuery({
     queryKey: queryKeys.issues.listByProject(companyId, projectId),
     queryFn: () => issuesApi.list(companyId, { projectId }),
     enabled: !!companyId,
@@ -200,6 +201,7 @@ function ProjectIssuesList({ projectId, companyId }: { projectId: string; compan
       issues={issues ?? []}
       isLoading={isLoading}
       error={error as Error | null}
+      onRetry={() => void refetch()}
       agents={agents}
       liveIssueIds={liveIssueIds}
       projectId={projectId}
@@ -477,7 +479,7 @@ export function ProjectDetail() {
   }, [location.search]);
   const activeTab = activeRouteTab ?? pluginTabFromSearch;
 
-  const { data: project, isLoading, error } = useQuery({
+  const { data: project, isLoading, error, refetch } = useQuery({
     queryKey: [...queryKeys.projects.detail(routeProjectRef), lookupCompanyId ?? null],
     queryFn: () => projectsApi.get(routeProjectRef, lookupCompanyId),
     enabled: canFetchProject,
@@ -509,7 +511,7 @@ export function ProjectDetail() {
   const activePluginTab = pluginTabItems.find((item) => item.value === activeTab) ?? null;
   const isolatedWorkspacesEnabled = experimentalSettingsQuery.data?.enableIsolatedWorkspaces === true;
   const workspaceTabProjectId = project?.id ?? null;
-  const { data: workspaceTabIssues = [], isLoading: isWorkspaceTabIssuesLoading, error: workspaceTabIssuesError } = useQuery({
+  const { data: workspaceTabIssues = [], isLoading: isWorkspaceTabIssuesLoading, error: workspaceTabIssuesError, refetch: refetchWorkspaceTabIssues } = useQuery({
     queryKey: workspaceTabProjectId && resolvedCompanyId
       ? queryKeys.issues.listByProject(resolvedCompanyId, workspaceTabProjectId)
       : ["issues", "__workspace-tab__", "disabled"],
@@ -520,6 +522,7 @@ export function ProjectDetail() {
     data: workspaceTabExecutionWorkspaces = [],
     isLoading: isWorkspaceTabExecutionWorkspacesLoading,
     error: workspaceTabExecutionWorkspacesError,
+    refetch: refetchWorkspaceTabExecutionWorkspaces,
   } = useQuery({
     queryKey: workspaceTabProjectId && resolvedCompanyId
       ? queryKeys.executionWorkspaces.list(resolvedCompanyId, { projectId: workspaceTabProjectId })
@@ -772,7 +775,20 @@ export function ProjectDetail() {
   }
 
   if (isLoading) return <PageSkeleton variant="detail" />;
-  if (error) return <p className="text-sm text-destructive">{error.message}</p>;
+  if (error) {
+    return (
+      <QueryErrorState
+        error={error}
+        fallbackMessage="Failed to load project."
+        onRetry={() => void refetch()}
+        extraAction={
+          <Button variant="ghost" size="sm" asChild>
+            <Link to="/projects">Back to projects</Link>
+          </Button>
+        }
+      />
+    );
+  }
   if (!project) return null;
 
   const handleTabChange = (tab: ProjectTab) => {
@@ -890,7 +906,14 @@ export function ProjectDetail() {
       {activeTab === "workspaces" ? (
         workspaceTabDecisionLoaded ? (
           workspaceTabError ? (
-            <p className="text-sm text-destructive">{workspaceTabError.message}</p>
+            <QueryErrorState
+              error={workspaceTabError}
+              fallbackMessage="Failed to load project workspaces."
+              onRetry={() => {
+                void refetchWorkspaceTabIssues();
+                void refetchWorkspaceTabExecutionWorkspaces();
+              }}
+            />
           ) : (
             <ProjectWorkspacesContent
               companyId={resolvedCompanyId!}

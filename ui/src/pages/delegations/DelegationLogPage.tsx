@@ -8,6 +8,7 @@ import { useCompany } from "../../context/CompanyContext";
 import { useBreadcrumbs } from "../../context/BreadcrumbContext";
 import { queryKeys } from "../../lib/queryKeys";
 import { EmptyState } from "../../components/EmptyState";
+import { QueryErrorState } from "../../components/QueryErrorState";
 import { PageSkeleton } from "../../components/PageSkeleton";
 import { Badge } from "@/components/ui/badge";
 import type { DelegationRow, DelegationStatus } from "../../api/delegations";
@@ -67,7 +68,7 @@ export function DelegationLogPage() {
     setBreadcrumbs([{ label: "Ủy quyền" }]);
   }, [setBreadcrumbs]);
 
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: queryKeys.delegations.list(selectedCompanyId!),
     queryFn: () => delegationsApi.list(selectedCompanyId!),
     enabled: !!selectedCompanyId,
@@ -103,7 +104,12 @@ export function DelegationLogPage() {
       </div>
 
       {error && (
-        <p className="text-sm text-destructive">{(error as Error).message}</p>
+        <QueryErrorState
+          error={error}
+          fallbackMessage="Không thể tải nhật ký ủy quyền."
+          retryLabel="Thử lại"
+          onRetry={() => void refetch()}
+        />
       )}
 
       {data && data.length === 0 && (

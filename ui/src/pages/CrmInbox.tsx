@@ -172,12 +172,13 @@ export function CrmInbox() {
           và VẪN TỐT. Kèm `messages.length === 0` vì react-query giữ data cũ khi lỗi, thiếu
           nó thì mỗi lần `pm2 restart` transcript đang đọc bị banner đè. */}
       {msgQuery.isError && messages.length === 0 && (
-        <div className="flex items-center gap-2 px-3 py-2 text-xs text-destructive bg-destructive/10 border-b border-destructive/30">
+        <div role="alert" className="flex items-center gap-2 px-3 py-2 text-xs text-destructive bg-destructive/10 border-b border-destructive/30">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
           <span className="flex-1 min-w-0">
             Không tải được tin nhắn của hội thoại này — đây là lỗi khi đọc, không phải hội thoại trống.
           </span>
           <button
+            type="button"
             onClick={() => msgQuery.refetch()}
             className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded border border-destructive/40 hover:bg-destructive/10"
           >

@@ -1306,7 +1306,7 @@ export function CompanyImport() {
 
           {/* Errors */}
           {importPreview.errors.length > 0 && (
-            <div className="mx-5 mt-3 rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3">
+            <div role="alert" className="mx-5 mt-3 rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3">
               {importPreview.errors.map((e) => (
                 <div key={e} className="text-xs text-destructive">{e}</div>
               ))}

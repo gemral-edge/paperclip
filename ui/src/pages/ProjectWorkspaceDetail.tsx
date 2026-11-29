@@ -6,6 +6,7 @@ import { ArrowLeft, Check, ExternalLink, Loader2, Sparkles } from "lucide-react"
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { ChoosePathButton } from "../components/PathInstructionsModal";
+import { QueryErrorState } from "../components/QueryErrorState";
 import { projectsApi } from "../api/projects";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { useCompany } from "../context/CompanyContext";
@@ -325,9 +326,17 @@ export function ProjectWorkspaceDetail() {
   if (projectQuery.isLoading) return <p className="text-sm text-muted-foreground">Loading workspace…</p>;
   if (projectQuery.error) {
     return (
-      <p className="text-sm text-destructive">
-        {projectQuery.error instanceof Error ? projectQuery.error.message : "Failed to load workspace"}
-      </p>
+      <QueryErrorState
+        className="mx-auto max-w-5xl"
+        error={projectQuery.error}
+        fallbackMessage="Failed to load workspace"
+        onRetry={() => void projectQuery.refetch()}
+        extraAction={
+          <Button variant="ghost" size="sm" asChild>
+            <Link to="/projects">Back to projects</Link>
+          </Button>
+        }
+      />
     );
   }
   if (!project || !workspace || !form || !initialState) {
@@ -554,7 +563,7 @@ export function ProjectWorkspaceDetail() {
               >
                 Reset
               </Button>
-              {errorMessage ? <p className="text-sm text-destructive">{errorMessage}</p> : null}
+              {errorMessage ? <p role="alert" className="text-sm text-destructive">{errorMessage}</p> : null}
               {!errorMessage && runtimeActionMessage ? <p className="text-sm text-muted-foreground">{runtimeActionMessage}</p> : null}
               {!errorMessage && !isDirty ? <p className="text-sm text-muted-foreground">No unsaved changes.</p> : null}
             </div>

@@ -570,7 +570,7 @@ function MetaInput({
         placeholder={placeholder}
         className={`w-full text-[11px] px-2 py-1 border rounded bg-white focus:outline-none focus:ring-1 ${error ? 'border-destructive focus:ring-destructive/30' : 'focus:ring-primary/30'} ${mono ? 'font-mono' : ''}`}
       />
-      {error && <div className="absolute top-full mt-0.5 left-0 text-[9px] text-destructive leading-tight">{error}</div>}
+      {error && <div role="alert" className="absolute top-full mt-0.5 left-0 text-[9px] text-destructive leading-tight">{error}</div>}
     </div>
   );
 }

@@ -241,14 +241,14 @@ export function FacebookWebSetupDialog({ open, onOpenChange, onSuccess }: Props)
         </div>
 
         {parseStatus?.error && (
-          <div className="text-xs text-destructive flex items-start gap-1 bg-destructive/10 rounded p-2">
+          <div role="alert" className="text-xs text-destructive flex items-start gap-1 bg-destructive/10 rounded p-2">
             <AlertCircle className="h-3.5 w-3.5 mt-0.5 flex-shrink-0" />
             <span>{parseStatus.error}</span>
           </div>
         )}
 
         {setupError && (
-          <div className="text-xs text-destructive flex items-start gap-1 bg-destructive/10 rounded p-2">
+          <div role="alert" className="text-xs text-destructive flex items-start gap-1 bg-destructive/10 rounded p-2">
             <AlertCircle className="h-3.5 w-3.5 mt-0.5 flex-shrink-0" />
             <span>{setupError}</span>
           </div>

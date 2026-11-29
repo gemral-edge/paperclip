@@ -36,6 +36,7 @@ import { Identity } from "../components/Identity";
 import { PageSkeleton } from "../components/PageSkeleton";
 import { BudgetPolicyCard } from "../components/BudgetPolicyCard";
 import { IssuesList } from "../components/IssuesList";
+import { QueryErrorState } from "../components/QueryErrorState";
 import { createIssueDetailLocationState } from "../lib/issueDetailBreadcrumb";
 import { ScrollToBottom } from "../components/ScrollToBottom";
 import { formatCents, formatDate, relativeTime, formatTokens, visibleRunCostUsd } from "../lib/utils";
@@ -322,7 +323,7 @@ function WorkspaceOperationStatusBadge({ status }: { status: WorkspaceOperation[
 
 function WorkspaceOperationLogViewer({ operation }: { operation: WorkspaceOperation }) {
   const [open, setOpen] = useState(false);
-  const { data: logData, isLoading, error } = useQuery({
+  const { data: logData, isLoading, error, refetch } = useQuery({
     queryKey: ["workspace-operation-log", operation.id],
     queryFn: () => heartbeatsApi.workspaceOperationLog(operation.id),
     enabled: open && Boolean(operation.logRef),
@@ -347,9 +348,12 @@ function WorkspaceOperationLogViewer({ operation }: { operation: WorkspaceOperat
         <div className="rounded-md border border-border bg-background/70 p-2">
           {isLoading && <div className="text-xs text-muted-foreground">Loading log...</div>}
           {error && (
-            <div className="text-xs text-destructive">
-              {error instanceof Error ? error.message : "Failed to load workspace operation log"}
-            </div>
+            <QueryErrorState
+              compact
+              error={error}
+              fallbackMessage="Failed to load workspace operation log"
+              onRetry={() => void refetch()}
+            />
           )}
           {!isLoading && !error && chunks.length === 0 && (
             <div className="text-xs text-muted-foreground">No persisted log lines.</div>
@@ -539,7 +543,7 @@ export function AgentDetail() {
   const setSaveConfigAction = useCallback((fn: (() => void) | null) => { saveConfigActionRef.current = fn; }, []);
   const setCancelConfigAction = useCallback((fn: (() => void) | null) => { cancelConfigActionRef.current = fn; }, []);
 
-  const { data: agent, isLoading, error } = useQuery({
+  const { data: agent, isLoading, error, refetch } = useQuery({
     queryKey: [...queryKeys.agents.detail(routeAgentRef), lookupCompanyId ?? null],
     queryFn: () => agentsApi.get(routeAgentRef, lookupCompanyId),
     enabled: canFetchAgent,
@@ -806,7 +810,20 @@ export function AgentDetail() {
   );
 
   if (isLoading) return <PageSkeleton variant="detail" />;
-  if (error) return <p className="text-sm text-destructive">{error.message}</p>;
+  if (error) {
+    return (
+      <QueryErrorState
+        error={error}
+        fallbackMessage="Failed to load agent."
+        onRetry={() => void refetch()}
+        extraAction={
+          <Button variant="ghost" size="sm" asChild>
+            <Link to="/agents">Back to agents</Link>
+          </Button>
+        }
+      />
+    );
+  }
   if (!agent) return null;
   if (!urlRunId && !urlTab) {
     return <Navigate to={`/${companyPrefix}/agents/${canonicalAgentRef}/dashboard`} replace />;
@@ -953,7 +970,7 @@ export function AgentDetail() {
         </Tabs>
       )}
 
-      {actionError && <p className="text-sm text-destructive">{actionError}</p>}
+      {actionError && <p role="alert" className="text-sm text-destructive">{actionError}</p>}
       {isPendingApproval && (
         <p className="text-sm text-amber-500">
           This agent is pending board approval and cannot be invoked yet.
@@ -2293,12 +2310,12 @@ function RunDetail({ run: initialRun, agentRouteId, adapterType }: { run: Heartb
               )}
             </div>
             {resumeRun.isError && (
-              <div className="text-xs text-destructive">
+              <div role="alert" className="text-xs text-destructive">
                 {resumeRun.error instanceof Error ? resumeRun.error.message : "Failed to resume run"}
               </div>
             )}
             {retryRun.isError && (
-              <div className="text-xs text-destructive">
+              <div role="alert" className="text-xs text-destructive">
                 {retryRun.error instanceof Error ? retryRun.error.message : "Failed to retry run"}
               </div>
             )}
@@ -2352,7 +2369,7 @@ function RunDetail({ run: initialRun, agentRouteId, adapterType }: { run: Heartb
                   {runClaudeLogin.isPending ? "Running claude login..." : "Login to Claude Code"}
                 </Button>
                 {runClaudeLogin.isError && (
-                  <p className="text-xs text-destructive">
+                  <p role="alert" className="text-xs text-destructive">
                     {runClaudeLogin.error instanceof Error
                       ? runClaudeLogin.error.message
                       : "Failed to run Claude login"}
@@ -2399,7 +2416,7 @@ function RunDetail({ run: initialRun, agentRouteId, adapterType }: { run: Heartb
                   {runGeminiLogin.isPending ? "Opening browser..." : "Login to Gemini"}
                 </Button>
                 {runGeminiLogin.isError && (
-                  <p className="text-xs text-destructive">
+                  <p role="alert" className="text-xs text-destructive">
                     {runGeminiLogin.error instanceof Error
                       ? runGeminiLogin.error.message
                       : "Failed to trigger Gemini login"}
@@ -2489,7 +2506,7 @@ function RunDetail({ run: initialRun, agentRouteId, adapterType }: { run: Heartb
                         : "clear session for these issues"}
                     </button>
                     {clearSessionsForTouchedIssues.isError && (
-                      <p className="text-[11px] text-destructive mt-1">
+                      <p role="alert" className="text-[11px] text-destructive mt-1">
                         {clearSessionsForTouchedIssues.error instanceof Error
                           ? clearSessionsForTouchedIssues.error.message
                           : "Failed to clear sessions"}
@@ -3380,7 +3397,7 @@ function AgentIssuesTab({ agentId, companyId, allAgents }: { agentId: string; co
     [location.pathname, location.search, location.hash],
   );
 
-  const { data: issues, isLoading, error } = useQuery({
+  const { data: issues, isLoading, error, refetch } = useQuery({
     queryKey: [...queryKeys.issues.list(companyId), "participant-agent", agentId],
     queryFn: () => issuesApi.list(companyId, { participantAgentId: agentId, includeHidden: true }),
     enabled: !!companyId && !!agentId,
@@ -3400,6 +3417,7 @@ function AgentIssuesTab({ agentId, companyId, allAgents }: { agentId: string; co
         issues={issues ?? []}
         isLoading={isLoading}
         error={error as Error | null}
+        onRetry={() => void refetch()}
         agents={allAgents}
         projects={projects}
         liveIssueIds={liveIssueIds}

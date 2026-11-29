@@ -23,6 +23,7 @@ import {
   type AgentProvider,
 } from "../../api/agentConfigs";
 import { Button } from "../../components/ui/button";
+import { QueryErrorState } from "../../components/QueryErrorState";
 import { Skeleton } from "../../components/ui/skeleton";
 
 import { useToast } from "@/context/ToastContext";
@@ -69,7 +70,7 @@ export function AgentEditPage() {
   const [saved, setSaved] = useState(false);
 
   // Load existing agent data (edit mode)
-  const { data: agent, isLoading } = useQuery({
+  const { data: agent, isLoading, error: agentError, refetch: refetchAgent } = useQuery({
     queryKey: ["agent-configs", slug],
     queryFn: () => agentConfigsApi.fetchBySlug(slug!),
     enabled: !!slug,
@@ -738,7 +739,7 @@ export function AgentEditPage() {
             </span>
           )}
           {saveMut.isError && (
-            <span className="text-sm text-destructive">
+            <span role="alert" className="text-sm text-destructive">
               Lỗi: {saveMut.error instanceof Error ? saveMut.error.message : "Không thể lưu"}
             </span>
           )}

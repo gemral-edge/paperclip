@@ -2,6 +2,7 @@
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
+import { QueryErrorState } from "@/components/QueryErrorState";
 import { Plus, Play, Trash2, Loader2, GitBranch, Clock, CheckCircle2, XCircle } from "lucide-react";
 import { useNavigate } from "@/lib/router";
 
@@ -81,7 +82,7 @@ export function WorkflowListPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const { data: workflows, isLoading, error } = useQuery({
+  const { data: workflows, isLoading, error, refetch } = useQuery({
     queryKey: ["workflows"],
     queryFn: () => fetchJSON<WorkflowSummary[]>(WF_BASE),
     staleTime: 15_000,
@@ -118,9 +119,12 @@ export function WorkflowListPage() {
 
       {/* Error */}
       {error && (
-        <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
-          Lỗi tải danh sách: {error instanceof Error ? error.message : "Không xác định"}
-        </div>
+        <QueryErrorState
+          error={error}
+          fallbackMessage="Lỗi tải danh sách workflow."
+          retryLabel="Thử lại"
+          onRetry={() => void refetch()}
+        />
       )}
 
       {/* Empty state */}

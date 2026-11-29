@@ -357,7 +357,7 @@ export function ChatPanel({ conversation: conv, onToggleCustomer, onAction, chan
              ⚠️ Bắt buộc kèm `messages.length === 0` — react-query giữ data cũ trong cache,
              nên MỖI LẦN `pm2 restart` mọi hội thoại đang mở đều isError=true; thiếu điều
              kiện này thì transcript đang đọc bị thay bằng màn lỗi mỗi lần deploy. */
-          <div className="flex flex-col items-center justify-center h-full gap-2 px-6 text-center">
+          <div role="alert" className="flex flex-col items-center justify-center h-full gap-2 px-6 text-center">
             <div className="text-sm text-destructive">Không tải được tin nhắn của hội thoại này.</div>
             <div className="text-xs text-muted-foreground">
               Hội thoại vẫn còn trên hệ thống — đây là lỗi khi đọc, không phải hội thoại trống.

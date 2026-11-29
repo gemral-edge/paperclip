@@ -7,6 +7,7 @@ import { heartbeatsApi } from "../api/heartbeats";
 import { agentsApi } from "../api/agents";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { EmptyState } from "../components/EmptyState";
+import { QueryErrorState } from "../components/QueryErrorState";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -157,11 +158,12 @@ export function InstanceSettings() {
 
   if (heartbeatsQuery.error) {
     return (
-      <div className="text-sm text-destructive">
-        {heartbeatsQuery.error instanceof Error
-          ? heartbeatsQuery.error.message
-          : "Failed to load scheduler heartbeats."}
-      </div>
+      <QueryErrorState
+        className="max-w-5xl"
+        error={heartbeatsQuery.error}
+        fallbackMessage="Failed to load scheduler heartbeats."
+        onRetry={() => void heartbeatsQuery.refetch()}
+      />
     );
   }
 
@@ -205,7 +207,7 @@ export function InstanceSettings() {
       </div>
 
       {actionError && (
-        <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+        <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
           {actionError}
         </div>
       )}

@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams, useSearchParams } from "@/lib/router";
 import { Button } from "@/components/ui/button";
+import { QueryErrorState } from "../components/QueryErrorState";
 import { accessApi } from "../api/access";
 import { authApi } from "../api/auth";
 import { queryKeys } from "../lib/queryKeys";
@@ -45,7 +46,7 @@ export function CliAuthPage() {
   });
 
   if (!challengeId || !token) {
-    return <div className="mx-auto max-w-xl py-10 text-sm text-destructive">Invalid CLI auth URL.</div>;
+    return <div role="alert" className="mx-auto max-w-xl py-10 text-sm text-destructive">Invalid CLI auth URL.</div>;
   }
 
   if (sessionQuery.isLoading || challengeQuery.isLoading) {
@@ -55,11 +56,14 @@ export function CliAuthPage() {
   if (challengeQuery.error) {
     return (
       <div className="mx-auto max-w-xl py-10">
-        <div className="rounded-lg border border-border bg-card p-6">
+        <div role="alert" className="rounded-lg border border-border bg-card p-6">
           <h1 className="text-lg font-semibold">CLI auth challenge unavailable</h1>
-          <p className="mt-2 text-sm text-muted-foreground">
+          <p className="mt-2 text-sm text-destructive">
             {challengeQuery.error instanceof Error ? challengeQuery.error.message : "Challenge is invalid or expired."}
           </p>
+          <Button type="button" variant="outline" size="sm" className="mt-4" onClick={() => void challengeQuery.refetch()}>
+            Retry
+          </Button>
         </div>
       </div>
     );
@@ -67,7 +71,13 @@ export function CliAuthPage() {
 
   const challenge = challengeQuery.data;
   if (!challenge) {
-    return <div className="mx-auto max-w-xl py-10 text-sm text-destructive">CLI auth challenge unavailable.</div>;
+    return (
+      <QueryErrorState
+        className="mx-auto max-w-xl my-10"
+        error="CLI auth challenge unavailable."
+        onRetry={() => void challengeQuery.refetch()}
+      />
+    );
   }
 
   if (challenge.status === "approved") {
@@ -149,7 +159,7 @@ export function CliAuthPage() {
         </div>
 
         {(approveMutation.error || cancelMutation.error) && (
-          <p className="mt-4 text-sm text-destructive">
+          <p role="alert" className="mt-4 text-sm text-destructive">
             {(approveMutation.error ?? cancelMutation.error) instanceof Error
               ? ((approveMutation.error ?? cancelMutation.error) as Error).message
               : "Failed to update CLI auth challenge"}
@@ -157,7 +167,7 @@ export function CliAuthPage() {
         )}
 
         {!challenge.canApprove && (
-          <p className="mt-4 text-sm text-destructive">
+          <p role="alert" className="mt-4 text-sm text-destructive">
             This challenge requires instance-admin access. Sign in with an instance admin account to approve it.
           </p>
         )}

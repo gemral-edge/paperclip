@@ -90,7 +90,7 @@ export function CustomerListPage() {
     },
   });
 
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['crm', 'customers', { search, status, page, tempFilter }],
     queryFn: () => crmApi.getCustomers({
       ...(search && { search }),
@@ -197,8 +197,13 @@ export function CustomerListPage() {
             ))}
           </div>
         ) : error ? (
-          <div className="p-8 text-center text-sm text-destructive">
-            Lỗi tải dữ liệu: {(error as Error).message}
+          <div role="alert" className="p-8 text-center space-y-3">
+            <p className="text-sm text-destructive">
+              Lỗi tải dữ liệu: {(error as Error).message}
+            </p>
+            <Button type="button" size="sm" variant="outline" onClick={() => void refetch()}>
+              Thử lại
+            </Button>
           </div>
         ) : !data?.data?.length ? (
           <div className="p-8 text-center text-sm text-muted-foreground">

@@ -7,6 +7,7 @@ import { pluginsApi } from "@/api/plugins";
 import { queryKeys } from "@/lib/queryKeys";
 import { PluginSlotMount } from "@/plugins/slots";
 import { Button } from "@/components/ui/button";
+import { QueryErrorState } from "@/components/QueryErrorState";
 import { ArrowLeft } from "lucide-react";
 import { NotFoundPage } from "./NotFound";
 
@@ -44,7 +45,7 @@ export function PluginPage() {
     [companies, resolvedCompanyId],
   );
 
-  const { data: contributions } = useQuery({
+  const { data: contributions, error: contributionsError, refetch: refetchContributions } = useQuery({
     queryKey: queryKeys.plugins.uiContributions,
     queryFn: () => pluginsApi.listUiContributions(),
     enabled: !!resolvedCompanyId && (!!pluginId || !!pluginRoutePath),
@@ -109,6 +110,16 @@ export function PluginPage() {
     );
   }
 
+  if (contributionsError) {
+    return (
+      <QueryErrorState
+        error={contributionsError}
+        fallbackMessage="Failed to load plugin page."
+        onRetry={() => void refetchContributions()}
+      />
+    );
+  }
+
   if (!contributions) {
     return <div className="text-sm text-muted-foreground">Loading…</div>;
   }
@@ -119,7 +130,7 @@ export function PluginPage() {
     );
     if (duplicateMatches.length > 1) {
       return (
-        <div className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+        <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
           Multiple plugins declare the route <code>{pluginRoutePath}</code>. Use the plugin-id route until the conflict is resolved.
         </div>
       );

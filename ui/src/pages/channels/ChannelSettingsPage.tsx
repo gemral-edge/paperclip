@@ -27,6 +27,7 @@ import {
   type AgentConfig,
 } from "@/api/agentConfigs";
 import { Button } from "@/components/ui/button";
+import { QueryErrorState } from "@/components/QueryErrorState";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getChannelColor } from "./components/channelConfig";
@@ -373,7 +374,7 @@ export function ChannelSettingsPage() {
               </span>
             )}
             {saveMut.isError && (
-              <span className="text-sm text-destructive">
+              <span role="alert" className="text-sm text-destructive">
                 Lỗi: {saveMut.error instanceof Error ? saveMut.error.message : "Không thể lưu"}
               </span>
             )}

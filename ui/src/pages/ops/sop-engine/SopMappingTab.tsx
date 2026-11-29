@@ -383,11 +383,12 @@ export function SopMappingTab() {
             <Skeleton key={i} className="h-8 w-24 rounded-full animate-pulse" />
           ))
         ) : statsQuery.error ? (
-          <div className="text-sm text-destructive flex items-center gap-1">
+          <div role="alert" className="text-sm text-destructive flex items-center gap-1">
             <AlertTriangle className="h-3.5 w-3.5" />
             Lỗi tải thống kê
-            <Button size="xs" variant="ghost" onClick={() => statsQuery.refetch()}>
-              <RefreshCw className="h-3 w-3" />
+            <Button type="button" size="xs" variant="ghost" aria-label="Thử lại" onClick={() => statsQuery.refetch()}>
+              <RefreshCw className="h-3 w-3 mr-1" />
+              Thử lại
             </Button>
           </div>
         ) : stats ? (
@@ -536,10 +537,10 @@ export function SopMappingTab() {
             <Skeleton key={i} className="h-14 w-full rounded-lg animate-pulse" />
           ))
         ) : sopsQuery.error ? (
-          <Card className="p-6 flex flex-col items-center gap-3">
+          <Card role="alert" className="p-6 flex flex-col items-center gap-3">
             <AlertTriangle className="h-8 w-8 text-destructive" />
             <p className="text-sm text-destructive">Không tải được danh sách SOP</p>
-            <Button size="sm" variant="outline" onClick={() => sopsQuery.refetch()}>
+            <Button type="button" size="sm" variant="outline" onClick={() => sopsQuery.refetch()}>
               <RefreshCw className="h-3.5 w-3.5 mr-1" />
               Thử lại
             </Button>
@@ -915,7 +916,7 @@ function SopRow({
         <div className="border-t border-border/50 space-y-5 px-4 py-4">
           {/* Error from run */}
           {runMutation.isError && (
-            <div className="text-sm text-destructive flex items-center gap-1">
+            <div role="alert" className="text-sm text-destructive flex items-center gap-1">
               <AlertTriangle className="h-3.5 w-3.5" />
               {runMutation.error instanceof Error ? runMutation.error.message : "Lỗi chạy SOP"}
             </div>

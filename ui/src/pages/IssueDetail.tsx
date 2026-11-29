@@ -1378,7 +1378,7 @@ export function IssueDetail() {
             </div>
 
             {attachmentError && (
-              <p className="text-xs text-destructive">{attachmentError}</p>
+              <p role="alert" className="text-xs text-destructive">{attachmentError}</p>
             )}
 
             <CollapsibleContent>

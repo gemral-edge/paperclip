@@ -313,10 +313,11 @@ export default function CCEmailCampaignDetail() {
 
   if (error) {
     return (
-      <div className="text-center py-20 px-5">
+      <div role="alert" className="text-center py-20 px-5">
         <AlertTriangle size={32} className="mx-auto mb-2.5 text-destructive/60" />
         <div className="text-[14px] text-muted-foreground">{error}</div>
         <button
+          type="button"
           onClick={fetchData}
           className="mt-3 h-8 px-3.5 text-[12px] font-semibold rounded-lg border border-border bg-transparent text-foreground cursor-pointer inline-flex items-center gap-1.5 hover:bg-accent transition-colors"
         >

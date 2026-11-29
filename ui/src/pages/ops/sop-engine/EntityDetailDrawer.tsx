@@ -15,6 +15,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { X, Save, Loader2, FileText, Pencil, AlertCircle } from 'lucide-react';
 import { useToast } from '@/context/ToastContext';
+import { QueryErrorState } from '@/components/QueryErrorState';
 import { MarkdownBody } from '@/components/MarkdownBody';
 import type { RowAction } from './RegistryMarketplaceTab';
 
@@ -233,9 +234,13 @@ export function EntityDetailDrawer({
                 </div>
               )}
               {fileQuery.error && (
-                <div className="text-xs text-destructive flex items-center gap-2">
-                  <AlertCircle className="size-3" /> Không đọc được file
-                </div>
+                <QueryErrorState
+                  compact
+                  error={fileQuery.error}
+                  fallbackMessage="Không đọc được file"
+                  retryLabel="Thử lại"
+                  onRetry={() => void fileQuery.refetch()}
+                />
               )}
               {fileQuery.data && (
                 <div className="border border-border rounded-md bg-muted/20 p-3 max-h-96 overflow-y-auto">

@@ -60,7 +60,7 @@ export function CustomerDetailPage() {
     else navigate(-1);
   };
 
-  const { data: customer, isLoading, error } = useQuery({
+  const { data: customer, isLoading, error, refetch } = useQuery({
     queryKey: ['crm', 'customer', id],
     queryFn: () => crmApi.getCustomer(id!),
     enabled: !!id,
@@ -95,9 +95,16 @@ export function CustomerDetailPage() {
 
   if (isLoading) return <div className="p-6"><Skeleton className="h-96 w-full" /></div>;
   if (error || !customer) return (
-    <div className="p-6 text-center">
-      <p className="text-destructive">Không tìm thấy khách hàng</p>
-      <Button variant="outline" className="mt-4" onClick={goBack}>Quay lại</Button>
+    <div role="alert" className="p-6 text-center space-y-3">
+      <p className="text-destructive">
+        {error
+          ? (error instanceof Error ? error.message : 'Không thể tải thông tin khách hàng')
+          : 'Không tìm thấy khách hàng'}
+      </p>
+      <div className="flex items-center justify-center gap-2">
+        <Button type="button" variant="outline" size="sm" onClick={() => void refetch()}>Thử lại</Button>
+        <Button type="button" variant="outline" size="sm" onClick={goBack}>Quay lại</Button>
+      </div>
     </div>
   );
 

@@ -448,13 +448,13 @@ export function CustomerChatDrawer({
           )}
 
           {!isLoading && (error || data?.error) && (
-            <div className="py-12 text-center">
+            <div role="alert" className="py-12 text-center">
               <CircleAlert className="h-8 w-8 mx-auto mb-3 text-destructive/60" />
               <p className="text-sm text-destructive font-medium">Không load được lịch sử</p>
               <p className="text-xs text-muted-foreground mt-1">
                 {error instanceof Error ? error.message : data?.error || 'Unknown error'}
               </p>
-              <Button size="sm" variant="outline" onClick={() => refetch()} className="mt-4">
+              <Button type="button" size="sm" variant="outline" onClick={() => refetch()} className="mt-4">
                 Thử lại
               </Button>
             </div>
@@ -727,7 +727,7 @@ function SessionPickerPanel({
     return { fromISO: '', toISO: '' }; // all
   }, [timeframe, chatFirstMsgAt, chatLastMsgAt]);
 
-  const { data, isLoading, error } = useQuery<SessionFilesResponse>({
+  const { data, isLoading, error, refetch } = useQuery<SessionFilesResponse>({
     queryKey: ['session-files', agentSlug, fromISO, toISO],
     queryFn: async () => {
       const p = new URLSearchParams();
@@ -805,9 +805,12 @@ function SessionPickerPanel({
           </div>
         )}
         {error && (
-          <div className="p-4 text-center text-destructive">
-            <CircleAlert className="h-4 w-4 mx-auto mb-1.5" />
+          <div role="alert" className="p-4 text-center text-destructive space-y-2">
+            <CircleAlert className="h-4 w-4 mx-auto" />
             <p className="text-xs">Không load được: {error instanceof Error ? error.message : 'Error'}</p>
+            <Button type="button" size="sm" variant="outline" onClick={() => void refetch()}>
+              Thử lại
+            </Button>
           </div>
         )}
         {!isLoading && !error && data && data.total === 0 && (

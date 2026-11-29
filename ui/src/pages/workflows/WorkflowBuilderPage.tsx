@@ -22,6 +22,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { Button } from "@/components/ui/button";
+import { QueryErrorState } from "@/components/QueryErrorState";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -563,8 +564,17 @@ function WorkflowBuilderInner() {
       </div>
 
       {/* ── Status messages ── */}
+      {loadQuery.error && (
+        <QueryErrorState
+          compact
+          error={loadQuery.error}
+          fallbackMessage="Không tải được workflow."
+          retryLabel="Thử lại"
+          onRetry={() => void loadQuery.refetch()}
+        />
+      )}
       {saveMutation.isError && (
-        <div className="px-4 py-1.5 bg-destructive/10 text-destructive text-xs">
+        <div role="alert" className="px-4 py-1.5 bg-destructive/10 text-destructive text-xs">
           Lỗi lưu: {saveMutation.error?.message}
         </div>
       )}
@@ -574,7 +584,7 @@ function WorkflowBuilderInner() {
         </div>
       )}
       {runMutation.isError && (
-        <div className="px-4 py-1.5 bg-destructive/10 text-destructive text-xs">
+        <div role="alert" className="px-4 py-1.5 bg-destructive/10 text-destructive text-xs">
           Lỗi chạy: {runMutation.error?.message}
         </div>
       )}

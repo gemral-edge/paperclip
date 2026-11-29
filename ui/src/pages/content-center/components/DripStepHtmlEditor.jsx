@@ -32,11 +32,17 @@ function shortId(id) {
 function PreviewModal({ campaignId, onClose }) {
   const [campaign, setCampaign] = React.useState(null);
   const [error, setError] = React.useState(null);
+  const [retryCount, setRetryCount] = React.useState(0);
 
   React.useEffect(() => {
     let cancelled = false;
+    setError(null);
+    setCampaign(null);
     fetch(`/api/ops/email/campaigns/${campaignId}`)
-      .then((r) => r.json())
+      .then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json();
+      })
       .then((data) => {
         if (cancelled) return;
         if (!data.ok) {
@@ -47,7 +53,7 @@ function PreviewModal({ campaignId, onClose }) {
       })
       .catch((err) => !cancelled && setError(err.message));
     return () => { cancelled = true; };
-  }, [campaignId]);
+  }, [campaignId, retryCount]);
 
   return (
     <div
@@ -84,7 +90,16 @@ function PreviewModal({ campaignId, onClose }) {
         </div>
         <div className="flex-1 overflow-auto bg-white">
           {error ? (
-            <div className="p-6 text-center text-destructive">⚠ {error}</div>
+            <div role="alert" className="p-6 text-center space-y-3 text-destructive">
+              <div>⚠ {error}</div>
+              <button
+                type="button"
+                onClick={() => setRetryCount((c) => c + 1)}
+                className="px-3 py-1.5 rounded-md border border-border bg-background text-foreground text-xs hover:bg-accent"
+              >
+                Thử lại
+              </button>
+            </div>
           ) : campaign ? (
             <iframe
               title="Email preview"
@@ -255,7 +270,7 @@ export default function DripStepHtmlEditor({
           </button>
           <div className="text-[10px] text-muted-foreground">
             {error ? (
-              <span className="text-destructive">⚠ {error}</span>
+              <span role="alert" className="text-destructive">⚠ {error}</span>
             ) : (
               <span>Bypass generate — write thẳng vào cc_email_campaigns + link step</span>
             )}

@@ -47,6 +47,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { useToast } from '@/context/ToastContext';
+import { QueryErrorState } from '@/components/QueryErrorState';
 import { RegistryCombobox } from './RegistryCombobox';
 import {
   EXECUTOR_TYPES,
@@ -675,11 +676,32 @@ export function SopStepsEditor({ sopId }: { sopId: string }) {
     );
   }
 
+  if (sopQuery.error) {
+    return (
+      <QueryErrorState
+        compact
+        error={sopQuery.error}
+        fallbackMessage={`Không tải được SOP ${sopId}`}
+        retryLabel="Thử lại"
+        onRetry={() => void sopQuery.refetch()}
+      />
+    );
+  }
+
   if (!sop) {
     return (
-      <div className="flex items-center gap-2 p-3 text-xs text-destructive">
-        <AlertCircle className="size-3" />
-        Không tìm thấy SOP {sopId} trong gem_sops. Có thể SOP này chưa được seed.
+      <div role="alert" className="flex items-center justify-between gap-2 p-3 text-xs text-destructive">
+        <span className="flex items-center gap-2">
+          <AlertCircle className="size-3" />
+          Không tìm thấy SOP {sopId} trong gem_sops. Có thể SOP này chưa được seed.
+        </span>
+        <button
+          type="button"
+          onClick={() => void sopQuery.refetch()}
+          className="px-2 py-1 rounded border border-destructive/40 hover:bg-destructive/10"
+        >
+          Thử lại
+        </button>
       </div>
     );
   }

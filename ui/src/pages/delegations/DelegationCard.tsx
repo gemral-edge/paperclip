@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useParams, Link } from "@/lib/router";
+import { QueryErrorState } from "../../components/QueryErrorState";
 import {
   ArrowLeft,
   ArrowRight,
@@ -122,7 +123,7 @@ export function DelegationCard() {
   const { selectedCompanyId } = useCompany();
   const { setBreadcrumbs } = useBreadcrumbs();
 
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: queryKeys.delegations.detail(traceId ?? ""),
     queryFn: () => delegationsApi.get(traceId!),
     enabled: !!traceId,
@@ -183,7 +184,12 @@ export function DelegationCard() {
           <ArrowLeft className="h-3 w-3" />
           Quay lại
         </Link>
-        <p className="text-sm text-destructive">{(error as Error).message}</p>
+        <QueryErrorState
+          error={error}
+          fallbackMessage="Không thể tải chi tiết ủy quyền."
+          retryLabel="Thử lại"
+          onRetry={() => void refetch()}
+        />
       </div>
     );
   }

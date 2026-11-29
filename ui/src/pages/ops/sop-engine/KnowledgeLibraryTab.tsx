@@ -9,6 +9,7 @@
 
 import { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { QueryErrorState } from '@/components/QueryErrorState';
 import {
   Tooltip,
   TooltipContent,
@@ -399,9 +400,15 @@ export default function KnowledgeLibraryTab() {
               <div className="flex-1 flex items-center justify-center">
                 <Loader2 className="size-6 animate-spin text-primary" />
               </div>
-            ) : previewError ? (
-              <div className="flex-1 flex items-center justify-center text-xs text-destructive p-4 text-center">
-                {previewError}
+            ) : (previewError || fileQuery.error) ? (
+              <div className="flex-1 flex items-center justify-center p-4">
+                <QueryErrorState
+                  compact
+                  error={previewError || fileQuery.error}
+                  fallbackMessage="Không đọc được file"
+                  retryLabel="Thử lại"
+                  onRetry={() => void fileQuery.refetch()}
+                />
               </div>
             ) : file ? (
               <>

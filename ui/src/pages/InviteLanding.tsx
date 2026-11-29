@@ -118,7 +118,7 @@ export function InviteLandingPage() {
   });
 
   if (!token) {
-    return <div className="mx-auto max-w-xl py-10 text-sm text-destructive">Invalid invite token.</div>;
+    return <div role="alert" className="mx-auto max-w-xl py-10 text-sm text-destructive">Invalid invite token.</div>;
   }
 
   if (inviteQuery.isLoading || healthQuery.isLoading || sessionQuery.isLoading) {
@@ -128,11 +128,16 @@ export function InviteLandingPage() {
   if (inviteQuery.error || !invite) {
     return (
       <div className="mx-auto max-w-xl py-10">
-        <div className="rounded-lg border border-border bg-card p-6">
+        <div role="alert" className="rounded-lg border border-border bg-card p-6">
           <h1 className="text-lg font-semibold">Invite not available</h1>
-          <p className="mt-2 text-sm text-muted-foreground">
-            This invite may be expired, revoked, or already used.
+          <p className="mt-2 text-sm text-destructive">
+            {inviteQuery.error instanceof Error
+              ? inviteQuery.error.message
+              : "This invite may be expired, revoked, or already used."}
           </p>
+          <Button type="button" variant="outline" size="sm" className="mt-4" onClick={() => void inviteQuery.refetch()}>
+            Retry
+          </Button>
         </div>
       </div>
     );
@@ -307,7 +312,7 @@ export function InviteLandingPage() {
           </div>
         )}
 
-        {error && <p className="mt-3 text-sm text-destructive">{error}</p>}
+        {error && <p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
 
         <Button
           className="mt-5"
