@@ -46,7 +46,11 @@ export function BoardClaimPage() {
   }
 
   if (statusQuery.isLoading || sessionQuery.isLoading) {
-    return <div className="mx-auto max-w-xl py-10 text-sm text-muted-foreground">Loading claim challenge...</div>;
+    return (
+      <div role="status" aria-live="polite" className="mx-auto max-w-xl py-10 text-sm text-muted-foreground">
+        Loading claim challenge...
+      </div>
+    );
   }
 
   if (statusQuery.error) {
@@ -57,11 +61,22 @@ export function BoardClaimPage() {
           <p className="mt-2 text-sm text-destructive">
             {statusQuery.error instanceof Error ? statusQuery.error.message : "Challenge is invalid or expired."}
           </p>
-          <Button type="button" variant="outline" size="sm" className="mt-4" onClick={() => void statusQuery.refetch()}>
+          <Button type="button" variant="outline" size="sm" className="mt-4 min-h-[44px] sm:min-h-8" onClick={() => void statusQuery.refetch()}>
             Retry
           </Button>
         </div>
       </div>
+    );
+  }
+
+  if (sessionQuery.error) {
+    return (
+      <QueryErrorState
+        className="mx-auto max-w-xl my-10"
+        error={sessionQuery.error}
+        fallbackMessage="Failed to verify your current session."
+        onRetry={() => void sessionQuery.refetch()}
+      />
     );
   }
 
@@ -123,7 +138,7 @@ export function BoardClaimPage() {
         )}
 
         <Button
-          className="mt-5"
+          className="mt-5 min-h-[44px] sm:min-h-9"
           onClick={() => claimMutation.mutate()}
           disabled={claimMutation.isPending}
         >

@@ -153,7 +153,11 @@ export function InstanceSettings() {
   }, [agents]);
 
   if (heartbeatsQuery.isLoading) {
-    return <div className="text-sm text-muted-foreground">Loading scheduler heartbeats...</div>;
+    return (
+      <div role="status" aria-live="polite" className="text-sm text-muted-foreground">
+        Loading scheduler heartbeats...
+      </div>
+    );
   }
 
   if (heartbeatsQuery.error) {
@@ -179,15 +183,15 @@ export function InstanceSettings() {
         </p>
       </div>
 
-      <div className="flex items-center gap-4 text-sm text-muted-foreground">
-        <span><span className="font-semibold text-foreground">{activeCount}</span> active</span>
-        <span><span className="font-semibold text-foreground">{disabledCount}</span> disabled</span>
-        <span><span className="font-semibold text-foreground">{grouped.length}</span> {grouped.length === 1 ? "company" : "companies"}</span>
+      <div className="flex flex-wrap items-center gap-4 text-sm text-muted-foreground">
+        <span><span className="font-semibold text-foreground tabular-nums">{activeCount}</span> active</span>
+        <span><span className="font-semibold text-foreground tabular-nums">{disabledCount}</span> disabled</span>
+        <span><span className="font-semibold text-foreground tabular-nums">{grouped.length}</span> {grouped.length === 1 ? "company" : "companies"}</span>
         {anyEnabled && (
           <Button
             variant="destructive"
             size="sm"
-            className="ml-auto h-7 text-xs"
+            className="ml-auto min-h-[44px] sm:min-h-7 sm:h-7 text-xs"
             disabled={disableAllMutation.isPending}
             onClick={async () => {
               const noun = enabledCount === 1 ? "agent" : "agents";
@@ -231,7 +235,7 @@ export function InstanceSettings() {
                     return (
                       <div
                         key={agent.id}
-                        className="flex items-center gap-3 px-3 py-2 text-sm"
+                        className="flex flex-wrap items-center gap-3 px-3 py-2 text-sm sm:flex-nowrap"
                       >
                         <Badge
                           variant={agent.schedulerActive ? "default" : "outline"}
@@ -241,7 +245,7 @@ export function InstanceSettings() {
                         </Badge>
                         <Link
                           to={buildAgentHref(agent)}
-                          className="font-medium truncate hover:underline"
+                          className="min-w-0 font-medium truncate hover:underline"
                         >
                           {agent.agentName}
                         </Link>
@@ -262,16 +266,17 @@ export function InstanceSettings() {
                         <span className="ml-auto flex items-center gap-1.5 shrink-0">
                           <Link
                             to={buildAgentHref(agent)}
-                            className="text-muted-foreground hover:text-foreground"
+                            className="inline-flex min-h-[44px] min-w-[44px] sm:min-h-8 sm:min-w-8 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
                             title="Full agent config"
+                            aria-label={`Open ${agent.agentName} full config`}
                           >
-                            <ExternalLink className="h-3.5 w-3.5" />
+                            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                           </Link>
                           <Button
                             variant="ghost"
                             size="sm"
-                            className="h-6 px-2 text-xs"
-                            disabled={saving}
+                            className="min-h-[44px] sm:min-h-7 sm:h-7 px-2.5 text-xs"
+                            disabled={saving || disableAllMutation.isPending}
                             onClick={() => toggleMutation.mutate(agent)}
                           >
                             {saving ? "..." : agent.heartbeatEnabled ? "Disable Timer Heartbeat" : "Enable Timer Heartbeat"}

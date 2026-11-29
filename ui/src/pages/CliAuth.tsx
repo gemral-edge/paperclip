@@ -50,7 +50,11 @@ export function CliAuthPage() {
   }
 
   if (sessionQuery.isLoading || challengeQuery.isLoading) {
-    return <div className="mx-auto max-w-xl py-10 text-sm text-muted-foreground">Loading CLI auth challenge...</div>;
+    return (
+      <div role="status" aria-live="polite" className="mx-auto max-w-xl py-10 text-sm text-muted-foreground">
+        Loading CLI auth challenge...
+      </div>
+    );
   }
 
   if (challengeQuery.error) {
@@ -61,11 +65,22 @@ export function CliAuthPage() {
           <p className="mt-2 text-sm text-destructive">
             {challengeQuery.error instanceof Error ? challengeQuery.error.message : "Challenge is invalid or expired."}
           </p>
-          <Button type="button" variant="outline" size="sm" className="mt-4" onClick={() => void challengeQuery.refetch()}>
+          <Button type="button" variant="outline" size="sm" className="mt-4 min-h-[44px] sm:min-h-8" onClick={() => void challengeQuery.refetch()}>
             Retry
           </Button>
         </div>
       </div>
+    );
+  }
+
+  if (sessionQuery.error) {
+    return (
+      <QueryErrorState
+        className="mx-auto max-w-xl my-10"
+        error={sessionQuery.error}
+        fallbackMessage="Failed to verify your current session."
+        onRetry={() => void sessionQuery.refetch()}
+      />
     );
   }
 
@@ -172,8 +187,9 @@ export function CliAuthPage() {
           </p>
         )}
 
-        <div className="mt-5 flex gap-3">
+        <div className="mt-5 flex flex-wrap gap-3">
           <Button
+            className="min-h-[44px] sm:min-h-9"
             onClick={() => approveMutation.mutate()}
             disabled={!challenge.canApprove || approveMutation.isPending || cancelMutation.isPending}
           >
@@ -182,6 +198,7 @@ export function CliAuthPage() {
           <Button
             type="button"
             variant="outline"
+            className="min-h-[44px] sm:min-h-9"
             onClick={() => cancelMutation.mutate()}
             disabled={approveMutation.isPending || cancelMutation.isPending}
           >
