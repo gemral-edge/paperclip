@@ -82,15 +82,17 @@ export function CrmInbox() {
   if (convQuery.isError) {
     return (
       <CenterState>
-        <AlertTriangle className="h-6 w-6 text-destructive" />
-        <p className="text-sm">Không tải được hội thoại.</p>
-        <button
-          type="button"
-          onClick={() => convQuery.refetch()}
-          className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-sm hover:bg-accent"
-        >
-          <RotateCw className="h-4 w-4" /> Thử lại
-        </button>
+        <div role="alert" className="flex flex-col items-center gap-2">
+          <AlertTriangle className="h-6 w-6 text-destructive" />
+          <p className="text-sm">Không tải được hội thoại.</p>
+          <button
+            type="button"
+            onClick={() => convQuery.refetch()}
+            className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-sm hover:bg-accent"
+          >
+            <RotateCw className="h-4 w-4" /> Thử lại
+          </button>
+        </div>
       </CenterState>
     );
   }

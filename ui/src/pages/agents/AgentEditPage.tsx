@@ -162,6 +162,19 @@ export function AgentEditPage() {
     );
   }
 
+  if (!isCreate && agentError) {
+    return (
+      <div className="p-6 max-w-2xl mx-auto">
+        <QueryErrorState
+          error={agentError}
+          fallbackMessage="Không tải được cấu hình agent."
+          retryLabel="Thử lại"
+          onRetry={() => void refetchAgent()}
+        />
+      </div>
+    );
+  }
+
   if (!isCreate && !isLoading && !agent) {
     return (
       <div className="p-6 max-w-2xl mx-auto">

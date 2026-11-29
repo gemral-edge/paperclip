@@ -75,7 +75,7 @@ export function ChannelSettingsPage() {
   const [saved, setSaved] = useState(false);
 
   // Load channel settings
-  const { data: channel, isLoading } = useQuery({
+  const { data: channel, isLoading, error: channelError, refetch: refetchChannel } = useQuery({
     queryKey: ["channels", "settings", channelName],
     queryFn: () => channelsApi.getChannelSettings(channelName!),
     enabled: !!channelName,
@@ -179,6 +179,15 @@ export function ChannelSettingsPage() {
           </p>
         </div>
       </div>
+
+      {channelError && (
+        <QueryErrorState
+          error={channelError}
+          fallbackMessage="Không tải được cài đặt kênh."
+          retryLabel="Thử lại"
+          onRetry={() => void refetchChannel()}
+        />
+      )}
 
       {isLoading && (
         <div className="space-y-4">
@@ -426,7 +435,7 @@ function ChannelSettingsList() {
     onError: (e: any) => pushToast({ title: "Lỗi đổi tên kênh", body: e.message, tone: "error" }),
   });
 
-  const { data: instances = [], isLoading } = useQuery({
+  const { data: instances = [], isLoading, error: instancesError, refetch: refetchInstances } = useQuery({
     queryKey: ["channels", "instances"],
     queryFn: channelsApi.listInstances,
     // Always refetch when the list mounts so returning from a channel's detail
@@ -500,7 +509,16 @@ function ChannelSettingsList() {
         </div>
       )}
 
-      {!isLoading && instances.length === 0 && (
+      {!isLoading && instancesError && (
+        <QueryErrorState
+          error={instancesError}
+          fallbackMessage="Không tải được danh sách kênh."
+          retryLabel="Thử lại"
+          onRetry={() => void refetchInstances()}
+        />
+      )}
+
+      {!isLoading && !instancesError && instances.length === 0 && (
         <div className="border border-dashed rounded-lg p-8 text-center">
           <Settings className="h-8 w-8 mx-auto text-muted-foreground mb-2 opacity-50" />
           <p className="text-muted-foreground text-sm">Chưa có kênh nào được cấu hình</p>
