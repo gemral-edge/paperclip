@@ -23,6 +23,7 @@ import { TimetableCalendarView } from "./TimetableCalendarView";
 import { SortMenu, GroupMenu, ColumnMenu, FilterMenu } from "./TimetableMenus";
 import { SmartSearch } from "./SmartSearch";
 import { Skeleton } from "@/components/ui/skeleton";
+import { QueryErrorState } from "@/components/QueryErrorState";
 import type { TimetableSort, TimetableGroup } from "@/types/timetable";
 import {
   sortRows,
@@ -378,15 +379,13 @@ export default function TimetableWidget() {
             ))}
           </div>
         ) : error ? (
-          <div className="px-4 py-8 text-center text-sm text-destructive">
-            Lỗi tải lịch: {(error as Error).message || "unknown"}
-            <button
-              type="button"
-              onClick={() => refetch()}
-              className="ml-2 underline underline-offset-2"
-            >
-              thử lại
-            </button>
+          <div className="p-4">
+            <QueryErrorState
+              error={error instanceof Error && error.message.trim() ? `Lỗi tải lịch: ${error.message}` : error}
+              fallbackMessage="Lỗi tải lịch."
+              onRetry={() => void refetch()}
+              retryLabel="Thử lại"
+            />
           </div>
         ) : totalRows === 0 ? (
           <div className="px-4 py-8 text-center text-sm text-muted-foreground">

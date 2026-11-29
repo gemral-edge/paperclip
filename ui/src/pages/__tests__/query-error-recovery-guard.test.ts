@@ -1,12 +1,12 @@
-// GEM-2999: Bảo vệ 2 lớp cho Paperclip UI (R11):
-// Mọi nhánh render lỗi query/fetch trong `paperclip/ui/src/pages/**/*.{tsx,jsx}` phải dùng `<QueryErrorState onRetry={...} />`
+// GEM-2999 + GEM-3024: Bảo vệ 2 lớp cho Paperclip UI (R11):
+// Mọi nhánh render lỗi query/fetch trong `paperclip/ui/src/{pages,components}/**/*.{tsx,jsx}` phải dùng `<QueryErrorState onRetry={...} />`
 // hoặc có cả `role="alert"` và handler phục hồi (`refetch`/`reloadCompanies`/`fetchData`/`onRetry`/`handleRetry`/`setRetryCount`/`invalidateQueries`/`startConnect`).
 import { describe, it, expect } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const PAGES_DIR = join(fileURLToPath(new URL(".", import.meta.url)), "..");
+const UI_SRC_DIR = join(fileURLToPath(new URL(".", import.meta.url)), "..", "..");
 
 const EXPLICIT_QUERY_ERR_RX =
   /\b(?:\w*Query\.(?:isError|error)|query\.(?:isError|error)|isError|isScoresError|isSessionsError|loadError|fetchError|previewError|workspaceTabError|contributionsError|agentsError|agentError|channelError|instancesError|pluginError|messagesError|orgError|overviewError|budgetError|providerError|billerError|financeError|scoresError|sessionsError|companySkillsError|gem456Error)\b/;
@@ -21,13 +21,24 @@ const RENDER_ERR_RX = /(?:text-destructive|text-danger|ErrorBanner|QueryErrorSta
 const RECOVERY_RX =
   /(?:refetch|reloadCompanies|fetchData|onRetry|handleRetry|setRetryCount|invalidateQueries|startConnect)/;
 
+const MUTATION_DECL_RX =
+  /\bconst\s+(\w+)\s*=\s*(?:useMutation|use(?:Create|Update|Delete|Remove|Upsert|Save)\w*)\s*(?:<[^>]*>)?\s*\(/g;
+
 /** Trả về danh sách dòng (1-based) có nhánh lỗi query/fetch thiếu `role="alert"` hoặc thiếu nút Retry/refetch. */
 export function findUnrecoveredQueryErrors(source: string): number[] {
   if (!RENDER_ERR_RX.test(source)) return [];
   const lines = source.split("\n");
   const bad: number[] = [];
   const hasLocalErrorState = /\bconst\s+\[\s*error\s*,\s*setError\s*\]\s*=/.test(source);
-  const hasDirectQueryError = /\{\s*[^}]*(?<!:)\berror\b(?!\s*:)[^}]*\}\s*=\s*(?:useQuery|useScripts|useCompany)\s*\(/.test(source);
+  const hasDirectQueryError =
+    /\{\s*[^{}]*(?<!:)\berror\b(?!\s*:)[^{}]*\}\s*=\s*(?:useQuery|useScripts|useCompany|useTimetable)\s*\(/.test(
+      source,
+    );
+  const mutVars = Array.from(source.matchAll(MUTATION_DECL_RX), (m) => m[1]).filter(Boolean);
+  const mutRefRx =
+    mutVars.length > 0
+      ? new RegExp(`\\b(?:${mutVars.map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})\\.(?:isError|error)\\b`)
+      : null;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? "";
@@ -36,6 +47,7 @@ export function findUnrecoveredQueryErrors(source: string): number[] {
     const isBare = BARE_ERR_COND_RX.test(line);
     if (!isExplicit && !isBare) continue;
     if (EXCLUDE_MUTATION_OR_LOG_RX.test(line)) continue;
+    if (mutRefRx && mutRefRx.test(line)) continue;
 
     if (!isExplicit && isBare) {
       if (hasLocalErrorState && !hasDirectQueryError) continue;
@@ -116,15 +128,36 @@ describe("GEM-2999: Query error recovery guard (R11)", () => {
         `<Button variant="ghost" className="text-destructive" onClick={onDelete}><Trash2 /></Button>`,
       ),
     ).toEqual([]);
+
+    expect(
+      findUnrecoveredQueryErrors(
+        `const { error } = useTimetable(companyId); if (error) return <div className="text-destructive">{error.message}</div>;`,
+      ),
+    ).toEqual([1]);
+
+    expect(
+      findUnrecoveredQueryErrors(
+        `const [error, setError] = useState(null); const { error: queueError } = useQuery({ queryKey: ["q"] }); {error && <p role="alert" className="text-destructive">{error}</p>}`,
+      ),
+    ).toEqual([]);
+
+    expect(
+      findUnrecoveredQueryErrors(
+        `const createIssue = useMutation({ mutationFn: async () => {} }); {createIssue.isError && <span className="text-destructive">fail</span>}`,
+      ),
+    ).toEqual([]);
   });
 
-  it("không có trang nào trong paperclip/ui/src/pages thiếu role=alert hoặc Retry trên nhánh query error", () => {
+  it("không có file nào trong paperclip/ui/src/{pages,components} thiếu role=alert hoặc Retry trên nhánh query error", () => {
     const offenders: string[] = [];
-    for (const f of walkPages(PAGES_DIR)) {
-      const rel = relative(PAGES_DIR, f).replace(/\\/g, "/");
-      const lines = findUnrecoveredQueryErrors(readFileSync(f, "utf8"));
-      if (lines.length > 0) {
-        offenders.push(`${rel}:${lines.join(",")}`);
+    for (const sub of ["pages", "components"] as const) {
+      const baseDir = join(UI_SRC_DIR, sub);
+      for (const f of walkPages(baseDir)) {
+        const rel = relative(baseDir, f).replace(/\\/g, "/");
+        const lines = findUnrecoveredQueryErrors(readFileSync(f, "utf8"));
+        if (lines.length > 0) {
+          offenders.push(`${sub}/${rel}:${lines.join(",")}`);
+        }
       }
     }
     expect(offenders).toEqual([]);

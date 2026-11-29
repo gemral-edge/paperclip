@@ -4,6 +4,7 @@
 
 import { useState } from "react";
 import { useTimetable } from "@/hooks/useTimetable";
+import { QueryErrorState } from "@/components/QueryErrorState";
 import { TimetableTable, HCM_TZ } from "./TimetableTable";
 
 function todayHCM(): string {
@@ -37,7 +38,7 @@ function UpcomingDaySection({
   companyId: string;
   date: string;
 }) {
-  const { data, isLoading, error } = useTimetable(companyId, { date });
+  const { data, isLoading, error, refetch } = useTimetable(companyId, { date });
   const rows = data?.rows ?? [];
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
@@ -58,8 +59,14 @@ function UpcomingDaySection({
       {isLoading ? (
         <div className="px-4 py-6 text-center text-sm text-muted-foreground">Đang tải…</div>
       ) : error ? (
-        <div className="px-4 py-6 text-center text-sm text-destructive">
-          Lỗi: {(error as Error).message || "unknown"}
+        <div className="px-4 py-4">
+          <QueryErrorState
+            error={error instanceof Error && error.message.trim() ? `Lỗi: ${error.message}` : error}
+            fallbackMessage="Không tải được lịch ngày này."
+            onRetry={() => void refetch()}
+            retryLabel="Thử lại"
+            compact
+          />
         </div>
       ) : rows.length === 0 ? (
         <div className="px-4 py-6 text-center text-xs italic text-muted-foreground">
