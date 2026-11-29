@@ -7,6 +7,7 @@ import { useToast } from "../context/ToastContext";
 import { queryKeys } from "../lib/queryKeys";
 import { formatDateTime, issueUrl } from "../lib/utils";
 import { Button } from "./ui/button";
+import { QueryErrorState } from "./QueryErrorState";
 import {
   Dialog,
   DialogContent,
@@ -103,9 +104,12 @@ export function ExecutionWorkspaceCloseDialog({
             Checking whether this workspace is safe to close...
           </div>
         ) : readinessQuery.error ? (
-          <div className="rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
-            {readinessQuery.error instanceof Error ? readinessQuery.error.message : "Failed to inspect workspace close readiness."}
-          </div>
+          <QueryErrorState
+            error={readinessQuery.error}
+            fallbackMessage="Failed to inspect workspace close readiness."
+            onRetry={() => void readinessQuery.refetch()}
+            className="rounded-xl"
+          />
         ) : readiness ? (
           <div className="space-y-4">
             <div className={`rounded-xl border px-4 py-3 text-sm ${readinessTone(readiness.state)}`}>

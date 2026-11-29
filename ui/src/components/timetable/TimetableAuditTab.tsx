@@ -13,9 +13,10 @@ import { projectsApi } from "@/api/projects";
 import { goalsApi } from "@/api/goals";
 import { ActivityRow } from "@/components/ActivityRow";
 import { EmptyState } from "@/components/EmptyState";
+import { QueryErrorState } from "@/components/QueryErrorState";
 
 export function TimetableAuditTab({ companyId }: { companyId: string }) {
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["activity", companyId, "scope:timetable"],
     queryFn: () => activityApi.list(companyId, { scope: "timetable" }),
     enabled: Boolean(companyId),
@@ -74,9 +75,15 @@ export function TimetableAuditTab({ companyId }: { companyId: string }) {
   }
 
   if (error) {
+    const detail = error instanceof Error ? error.message.trim() : "";
     return (
-      <div className="px-4 py-16 text-center text-sm text-destructive">
-        Lỗi tải audit log: {(error as Error).message || "unknown"}
+      <div className="px-4 py-8">
+        <QueryErrorState
+          error={detail ? `Lỗi tải audit log: ${detail}` : error}
+          fallbackMessage="Lỗi tải audit log."
+          onRetry={() => void refetch()}
+          retryLabel="Thử lại"
+        />
       </div>
     );
   }

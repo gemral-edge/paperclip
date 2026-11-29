@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { QueryErrorState } from "@/components/QueryErrorState";
 import { cn } from "@/lib/utils";
 
 /* ─── Types ─── */
@@ -125,7 +126,7 @@ export function SopExecutionPreview({
   const executionQuery = useQuery<Execution>({
     queryKey: ["sop-execution", executionId],
     queryFn: async () => {
-      const res = await fetch(`/api/ops/sop-engine/executions/${executionId}`);
+      const res = await fetch(`/api/ops/sop-engine/executions/${encodeURIComponent(executionId!)}`);
       if (!res.ok) throw new Error("Không tải được thông tin thực thi");
       return res.json();
     },
@@ -149,7 +150,7 @@ export function SopExecutionPreview({
   // Approval mutation
   const approveMutation = useMutation({
     mutationFn: async (action: "approve" | "reject") => {
-      const res = await fetch(`/api/ops/sop-engine/executions/${executionId}/approve`, {
+      const res = await fetch(`/api/ops/sop-engine/executions/${encodeURIComponent(executionId!)}/approve`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action, feedback: feedback || undefined }),
@@ -165,7 +166,7 @@ export function SopExecutionPreview({
   // Error action mutation
   const errorActionMutation = useMutation({
     mutationFn: async (action: "retry" | "skip" | "stop") => {
-      const res = await fetch(`/api/ops/sop-engine/executions/${executionId}/${action}`, {
+      const res = await fetch(`/api/ops/sop-engine/executions/${encodeURIComponent(executionId!)}/${action}`, {
         method: "POST",
       });
       if (!res.ok) throw new Error(`Lỗi khi ${action}`);
@@ -203,15 +204,13 @@ export function SopExecutionPreview({
   /* ─── Error state ─── */
   if (executionQuery.error) {
     return (
-      <div className="rounded-lg border border-destructive/30 bg-red-50 dark:bg-red-950/20 p-4 flex items-center gap-2">
-        <AlertTriangle className="h-4 w-4 text-destructive shrink-0" />
-        <p className="text-sm text-destructive">
-          Không tải được thông tin thực thi.
-        </p>
-        <Button size="xs" variant="outline" onClick={() => executionQuery.refetch()}>
-          Thử lại
-        </Button>
-      </div>
+      <QueryErrorState
+        error={executionQuery.error}
+        fallbackMessage="Không tải được thông tin thực thi."
+        onRetry={() => void executionQuery.refetch()}
+        retryLabel="Thử lại"
+        className="rounded-lg p-4"
+      />
     );
   }
 
@@ -353,6 +352,13 @@ export function SopExecutionPreview({
                 Từ chối
               </Button>
             </div>
+            {approveMutation.isError && (
+              <p role="alert" className="text-xs text-destructive">
+                {approveMutation.error instanceof Error
+                  ? approveMutation.error.message
+                  : "Không thể thực hiện hành động"}
+              </p>
+            )}
           </div>
         )}
 
@@ -395,6 +401,13 @@ export function SopExecutionPreview({
                 Dừng
               </Button>
             </div>
+            {errorActionMutation.isError && (
+              <p role="alert" className="text-xs text-destructive">
+                {errorActionMutation.error instanceof Error
+                  ? errorActionMutation.error.message
+                  : "Không thể thực hiện thao tác"}
+              </p>
+            )}
           </div>
         )}
 
