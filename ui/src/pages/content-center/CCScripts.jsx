@@ -125,7 +125,7 @@ export default function ScriptsListPage() {
     pageSize: showAll ? 1000 : PAGE_SIZE,
   }), [search, contentTypeFilter, trackFilter, statusFilter, page, showAll]);
 
-  const { data: scriptsData, isLoading, error } = useScripts(filters);
+  const { data: scriptsData, isLoading, error, refetch } = useScripts(filters);
 
   // All content (scripts, social posts, news, clips) now lives in cc_scripts
   const scripts = useMemo(() => {
@@ -393,10 +393,13 @@ export default function ScriptsListPage() {
       {/* Error State */}
       {error && !isLoading && (
         <Card variant="glass" padding="lg">
-          <div className="text-center py-8">
-            <AlertTriangle size={36} className="mx-auto mb-3 text-danger" />
-            <p className="text-sm text-danger mb-1">Không thể tải danh sách kịch bản</p>
+          <div role="alert" className="text-center py-8 space-y-2">
+            <AlertTriangle size={36} className="mx-auto text-danger" />
+            <p className="text-sm text-danger">Không thể tải danh sách kịch bản</p>
             <p className="text-xxs text-txt-3">{error.message}</p>
+            <Button type="button" size="sm" variant="outline" onClick={() => refetch()}>
+              Thử lại
+            </Button>
           </div>
         </Card>
       )}

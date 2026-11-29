@@ -493,7 +493,7 @@ function NewChatModal({
 
           {/* Error */}
           {error && (
-            <p className="text-sm text-red-500 bg-red-500/10 px-3 py-2 rounded-lg">
+            <p role="alert" className="text-sm text-red-500 bg-red-500/10 px-3 py-2 rounded-lg">
               {error}
             </p>
           )}

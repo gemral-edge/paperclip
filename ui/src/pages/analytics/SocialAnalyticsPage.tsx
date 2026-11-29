@@ -188,12 +188,23 @@ function NotConfigured({ platform }: { platform: string }) {
 
 // ─── Error Banner ─────────────────────────────────────────────────
 
-function ErrorBanner({ message }: { message: string }) {
+function ErrorBanner({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
-    <div className="rounded-lg border border-red-200 bg-red-50 dark:border-red-900/50 dark:bg-red-950/20 p-4">
-      <div className="flex items-start gap-3">
-        <AlertCircle className="h-4 w-4 text-red-600 dark:text-red-400 mt-0.5 shrink-0" />
-        <p className="text-sm text-red-800 dark:text-red-300">{message}</p>
+    <div role="alert" className="rounded-lg border border-red-200 bg-red-50 dark:border-red-900/50 dark:bg-red-950/20 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-start gap-3">
+          <AlertCircle className="h-4 w-4 text-red-600 dark:text-red-400 mt-0.5 shrink-0" />
+          <p className="text-sm text-red-800 dark:text-red-300">{message}</p>
+        </div>
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="px-2.5 py-1 rounded border border-red-300 dark:border-red-800 text-xs font-medium text-red-800 dark:text-red-200 hover:bg-red-100 dark:hover:bg-red-900/40"
+          >
+            Thử lại
+          </button>
+        )}
       </div>
     </div>
   );
@@ -462,6 +473,7 @@ function FacebookTab() {
               ? overviewQuery.error.message
               : "Lỗi tải dữ liệu Facebook"
           }
+          onRetry={() => void overviewQuery.refetch()}
         />
       )}
 
@@ -677,6 +689,7 @@ function YouTubeTab() {
               ? overviewQuery.error.message
               : "Lỗi tải dữ liệu YouTube"
           }
+          onRetry={() => void overviewQuery.refetch()}
         />
       )}
 

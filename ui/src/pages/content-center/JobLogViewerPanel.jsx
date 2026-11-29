@@ -761,7 +761,7 @@ function JobLogBody({ jobId, recentJobs, onSelectJob, embedded }) {
         style={{ minHeight: embedded ? 320 : undefined }}
       >
         {loading && <div className="text-muted-foreground px-2 py-1 text-xs">Đang tải logs...</div>}
-        {error && <div className="text-red-600 dark:text-red-300 px-2 py-1 text-xs">Lỗi: {error}</div>}
+        {error && <div role="alert" className="text-red-600 dark:text-red-300 px-2 py-1 text-xs">Lỗi: {error}</div>}
         {!loading && !error && !jobId && (
           <div className="text-muted-foreground px-3 py-8 text-center text-xs">
             Chưa chọn job. Chọn từ dropdown ở trên hoặc bấm "Tạo" để sinh content — job mới sẽ hiện ở đây.

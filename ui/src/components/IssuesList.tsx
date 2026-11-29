@@ -18,6 +18,7 @@ import { EmptyState } from "./EmptyState";
 import { Identity } from "./Identity";
 import { IssueRow } from "./IssueRow";
 import { PageSkeleton } from "./PageSkeleton";
+import { QueryErrorState } from "./QueryErrorState";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
@@ -163,6 +164,7 @@ interface IssuesListProps {
   issues: Issue[];
   isLoading?: boolean;
   error?: Error | null;
+  onRetry?: () => void;
   agents?: Agent[];
   projects?: ProjectOption[];
   liveIssueIds?: Set<string>;
@@ -225,6 +227,7 @@ export function IssuesList({
   issues,
   isLoading,
   error,
+  onRetry,
   agents,
   projects,
   liveIssueIds,
@@ -665,9 +668,15 @@ export function IssuesList({
       </div>
 
       {isLoading && <PageSkeleton variant="issues-list" />}
-      {error && <p className="text-sm text-destructive">{error.message}</p>}
+      {error && (
+        <QueryErrorState
+          error={error}
+          fallbackMessage="Failed to load issues."
+          onRetry={onRetry}
+        />
+      )}
 
-      {!isLoading && filtered.length === 0 && viewState.viewMode === "list" && (
+      {!isLoading && !error && filtered.length === 0 && viewState.viewMode === "list" && (
         <EmptyState
           icon={CircleDot}
           message="No issues match the current filters or search."

@@ -1887,7 +1887,7 @@ function ConnectYouTubeCTA() {
           )}
         </button>
         {error && (
-          <p className="text-xs text-danger mt-3 bg-danger/10 p-2 rounded-card">{error}</p>
+          <p role="alert" className="text-xs text-danger mt-3 bg-danger/10 p-2 rounded-card">{error}</p>
         )}
         <p className="text-xs text-txt-3 mt-5 leading-relaxed">
           Chúng tôi sử dụng OAuth 2.0 để kết nối an toàn. Ứng dụng chỉ đọc dữ liệu phân tích, không chỉnh sửa kênh của bạn.
