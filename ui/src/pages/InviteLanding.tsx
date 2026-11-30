@@ -6,6 +6,7 @@ import { authApi } from "../api/auth";
 import { healthApi } from "../api/health";
 import { queryKeys } from "../lib/queryKeys";
 import { Button } from "@/components/ui/button";
+import { QueryErrorState } from "../components/QueryErrorState";
 import { AGENT_ADAPTER_TYPES } from "@paperclipai/shared";
 import type { AgentAdapterType, JoinRequest } from "@paperclipai/shared";
 
@@ -28,7 +29,8 @@ const adapterLabels: Record<string, string> = {
 const ENABLED_INVITE_ADAPTERS = new Set(["claude_local", "codex_local", "gemini_local", "antigravity_local", "opencode_local", "pi_local", "cursor", "hermes_local"]);
 
 function dateTime(value: string) {
-  return new Date(value).toLocaleString();
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString();
 }
 
 function readNestedString(value: unknown, path: string[]): string | null {
@@ -122,10 +124,14 @@ export function InviteLandingPage() {
   }
 
   if (inviteQuery.isLoading || healthQuery.isLoading || sessionQuery.isLoading) {
-    return <div className="mx-auto max-w-xl py-10 text-sm text-muted-foreground">Loading invite...</div>;
+    return (
+      <div role="status" aria-live="polite" className="mx-auto max-w-xl py-10 text-sm text-muted-foreground">
+        Loading invite...
+      </div>
+    );
   }
 
-  if (inviteQuery.error || !invite) {
+  if (inviteQuery.error) {
     return (
       <div className="mx-auto max-w-xl py-10">
         <div role="alert" className="rounded-lg border border-border bg-card p-6">
@@ -135,11 +141,43 @@ export function InviteLandingPage() {
               ? inviteQuery.error.message
               : "This invite may be expired, revoked, or already used."}
           </p>
-          <Button type="button" variant="outline" size="sm" className="mt-4" onClick={() => void inviteQuery.refetch()}>
+          <Button type="button" variant="outline" size="sm" className="mt-4 min-h-[44px] sm:min-h-8" onClick={() => void inviteQuery.refetch()}>
             Retry
           </Button>
         </div>
       </div>
+    );
+  }
+
+  if (healthQuery.error) {
+    return (
+      <QueryErrorState
+        className="mx-auto max-w-xl my-10"
+        error={healthQuery.error}
+        fallbackMessage="Failed to verify instance status."
+        onRetry={() => void healthQuery.refetch()}
+      />
+    );
+  }
+
+  if (sessionQuery.error) {
+    return (
+      <QueryErrorState
+        className="mx-auto max-w-xl my-10"
+        error={sessionQuery.error}
+        fallbackMessage="Failed to verify your current session."
+        onRetry={() => void sessionQuery.refetch()}
+      />
+    );
+  }
+
+  if (!invite) {
+    return (
+      <QueryErrorState
+        className="mx-auto max-w-xl my-10"
+        error="This invite may be expired, revoked, or already used."
+        onRetry={() => void inviteQuery.refetch()}
+      />
     );
   }
 
@@ -315,7 +353,7 @@ export function InviteLandingPage() {
         {error && <p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
 
         <Button
-          className="mt-5"
+          className="mt-5 min-h-[44px] sm:min-h-9"
           disabled={
             acceptMutation.isPending ||
             (joinType === "agent" && invite.inviteType !== "bootstrap_ceo" && agentName.trim().length === 0) ||
