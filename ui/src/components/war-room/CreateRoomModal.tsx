@@ -6,6 +6,7 @@ import {
   ChevronDown, Loader2, Settings,
 } from "lucide-react";
 import { warRoomApi, type CreateChannelParams } from "../../api/warRoom";
+import { WAR_ROOM_CHANNEL_COLOR_OPTIONS, getWarRoomChannelColorClasses } from "./channelColors";
 
 // ─── Icon options ───────────────────────────────────────────
 
@@ -21,16 +22,7 @@ const ICON_OPTIONS = [
   { value: "settings", icon: Settings, label: "Cài đặt" },
 ];
 
-const COLOR_OPTIONS = [
-  { value: "amber", label: "Vàng", cls: "bg-amber-500" },
-  { value: "blue", label: "Xanh dương", cls: "bg-blue-500" },
-  { value: "green", label: "Xanh lá", cls: "bg-green-500" },
-  { value: "red", label: "Đỏ", cls: "bg-red-500" },
-  { value: "purple", label: "Tím", cls: "bg-purple-500" },
-  { value: "cyan", label: "Cyan", cls: "bg-cyan-500" },
-  { value: "orange", label: "Cam", cls: "bg-orange-500" },
-  { value: "pink", label: "Hồng", cls: "bg-pink-500" },
-];
+const COLOR_OPTIONS = WAR_ROOM_CHANNEL_COLOR_OPTIONS;
 
 const CHANNEL_TYPES = [
   { value: "group", label: "Chung", desc: "Phòng chat chung cho team" },
@@ -178,7 +170,7 @@ export function CreateRoomModal({
   if (!isOpen) return null;
 
   const IconComp = ICON_OPTIONS.find((i) => i.value === icon)?.icon ?? Hash;
-  const colorCls = COLOR_OPTIONS.find((c) => c.value === color)?.cls ?? "bg-amber-500";
+  const colorCls = getWarRoomChannelColorClasses(color).swatch;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">

@@ -41,6 +41,7 @@ import { CreateRoomModal } from "../components/war-room/CreateRoomModal";
 import { RoomSettingsPanel } from "../components/war-room/RoomSettingsPanel";
 import { MessageContent } from "../components/war-room/MessageContent";
 import { AgentAvatarStack } from "../components/war-room/AgentAvatarStack";
+import { getWarRoomChannelColorClasses } from "../components/war-room/channelColors";
 import "../styles/war-room.css";
 
 // ─── Icon resolver ──────────────────────────────────────────
@@ -137,7 +138,7 @@ function ChannelItem({
 }) {
   // Prefer explicit icon, fallback to legacy mapping by name
   const IconComponent = channel.icon ? getIcon(channel.icon) : (CHANNEL_ICONS[channel.name] ?? Hash);
-  const channelColor = channel.color ?? "amber";
+  const colorClasses = getWarRoomChannelColorClasses(channel.color);
   const hasUnread = !isActive && unread > 0;
 
   return (
@@ -145,14 +146,14 @@ function ChannelItem({
       onClick={onClick}
       className={`w-full flex items-center gap-2 h-[34px] px-2.5 rounded-lg text-[12px] cursor-pointer transition-colors border-none text-left mb-0.5 ${
         isActive
-          ? `bg-${channelColor}-500/10 text-${channelColor}-600 dark:text-${channelColor}-400 font-medium`
+          ? colorClasses.activeButton
           : hasUnread
           ? "bg-transparent text-foreground font-semibold hover:bg-accent"
           : "bg-transparent text-muted-foreground font-medium hover:bg-accent hover:text-foreground"
       }`}
       title={channel.description ?? channel.name}
     >
-      <IconComponent className={`h-3.5 w-3.5 shrink-0 ${isActive ? `text-${channelColor}-500` : ""}`} />
+      <IconComponent className={`h-3.5 w-3.5 shrink-0 ${isActive ? colorClasses.activeIcon : ""}`} />
       <span className="flex-1 truncate">{channel.display_name ?? `#${channel.name}`}</span>
       {channel.is_private && <Lock size={10} className="text-muted-foreground shrink-0" />}
       {hasUnread && (

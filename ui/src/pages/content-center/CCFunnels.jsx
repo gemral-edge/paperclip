@@ -48,6 +48,8 @@ const funnelTracks = [
     color: 'text-gold',
     bgColor: 'bg-gold',
     borderColor: 'border-gold',
+    borderLeftColor: 'border-l-gold',
+    activeBorderColor: 'border-gold/30',
     badgeColor: 'bg-gold/10',
     icon: DollarSign,
     totalConversion: 4.2,
@@ -117,6 +119,8 @@ const funnelTracks = [
     color: 'text-purple',
     bgColor: 'bg-purple',
     borderColor: 'border-purple',
+    borderLeftColor: 'border-l-purple',
+    activeBorderColor: 'border-purple/30',
     badgeColor: 'bg-purple/10',
     icon: Heart,
     totalConversion: 6.8,
@@ -175,6 +179,8 @@ const funnelTracks = [
     color: 'text-emerald',
     bgColor: 'bg-emerald',
     borderColor: 'border-emerald',
+    borderLeftColor: 'border-l-emerald',
+    activeBorderColor: 'border-emerald/30',
     badgeColor: 'bg-emerald/10',
     icon: Layers,
     totalConversion: 9.3,
@@ -338,14 +344,30 @@ const conversionMetrics = {
 // FunnelStepCard Component
 // ============================================================================
 
+const STEP_BORDER_LEFT_BY_COLOR = {
+  'text-gold': 'border-l-gold',
+  'text-purple': 'border-l-purple',
+  'text-emerald': 'border-l-emerald',
+};
+
+const STEP_BADGE_BG_BY_BG = {
+  'bg-gold': 'bg-gold/10',
+  'bg-purple': 'bg-purple/10',
+  'bg-emerald': 'bg-emerald/10',
+};
+
 function FunnelStepCard({
   step,
   color,
   bgColor,
+  borderLeftColor,
+  badgeColor,
   isLast,
   totalSteps,
 }) {
   const widthPercent = 100 - ((step.stepNumber - 1) / (totalSteps - 1)) * 40;
+  const resolvedBorderLeft = borderLeftColor ?? STEP_BORDER_LEFT_BY_COLOR[color] ?? 'border-l-gold';
+  const resolvedBadgeBg = badgeColor ?? STEP_BADGE_BG_BY_BG[bgColor] ?? 'bg-gold/10';
 
   return (
     <div className="flex flex-col items-center">
@@ -354,7 +376,7 @@ function FunnelStepCard({
         style={{ maxWidth: `${widthPercent}%` }}
       >
         <div
-          className={`card p-4 border-l-[3px] ${step.highlight ? 'border-l-gold shadow-lg shadow-gold/5' : `border-l-${color.replace('text-', '')}`
+          className={`card p-4 border-l-[3px] ${step.highlight ? 'border-l-gold shadow-lg shadow-gold/5' : resolvedBorderLeft
             } hover:shadow-glass-hover transition-all duration-300 group`}
         >
           {step.highlight && step.highlightLabel && (
@@ -368,7 +390,7 @@ function FunnelStepCard({
 
           <div className="flex items-start gap-3">
             <div
-              className={`w-8 h-8 rounded-badge ${step.highlight ? 'bg-gold/15' : `${bgColor}/10`
+              className={`w-8 h-8 rounded-badge ${step.highlight ? 'bg-gold/15' : resolvedBadgeBg
                 } flex items-center justify-center shrink-0`}
             >
               <span className={`text-xs font-bold ${step.highlight ? 'text-gold' : color}`}>
@@ -443,6 +465,8 @@ function FunnelVisualizer({ track }) {
             step={step}
             color={track.color}
             bgColor={track.bgColor}
+            borderLeftColor={track.borderLeftColor}
+            badgeColor={track.badgeColor}
             isLast={idx === track.steps.length - 1}
             totalSteps={track.steps.length}
           />
@@ -839,7 +863,7 @@ export default function FunnelsPage() {
               onClick={() => setActiveFunnel(track.id)}
               className={`flex items-center gap-2 px-5 py-2.5 rounded-card text-sm whitespace-nowrap transition-all
                 ${isActive
-                  ? `bg-bg-2 border ${track.borderColor}/30 text-txt shadow-sm`
+                  ? `bg-bg-2 border ${track.activeBorderColor} text-txt shadow-sm`
                   : 'bg-glass-bg border border-border text-txt-3 hover:text-txt hover:border-border-2'
                 }`}
             >
@@ -908,7 +932,7 @@ export default function FunnelsPage() {
                 return (
                   <div
                     key={track.id}
-                    className={`card p-4 border-l-[3px] border-l-${track.id === 'wealth' ? 'gold' : track.id === 'wellness' ? 'purple' : 'emerald'} cursor-pointer transition-all hover:shadow-glass-hover ${activeFunnel === track.id ? 'ring-1 ring-offset-0 ring-border' : ''
+                    className={`card p-4 border-l-[3px] ${track.borderLeftColor} cursor-pointer transition-all hover:shadow-glass-hover ${activeFunnel === track.id ? 'ring-1 ring-offset-0 ring-border' : ''
                       }`}
                     onClick={() => setActiveFunnel(track.id)}
                     role="button"
@@ -1065,7 +1089,7 @@ export default function FunnelsPage() {
               const trackProducts = products.filter((p) => p.track === track.id);
               const TrackIcon = track.icon;
               return (
-                <div key={track.id} className={`card p-4 border-l-[3px] border-l-${track.id === 'wealth' ? 'gold' : track.id === 'wellness' ? 'purple' : 'emerald'}`}>
+                <div key={track.id} className={`card p-4 border-l-[3px] ${track.borderLeftColor}`}>
                   <div className="flex items-center gap-2 mb-3">
                     <TrackIcon size={16} className={track.color} />
                     <h4 className={`text-sm font-semibold ${track.color}`}>{track.label}</h4>
