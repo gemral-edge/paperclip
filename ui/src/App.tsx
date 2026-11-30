@@ -24,6 +24,7 @@ import { Layout } from "./components/Layout";
 import { OnboardingWizard } from "./components/OnboardingWizard";
 import { authApi } from "./api/auth";
 import { healthApi } from "./api/health";
+import { QueryErrorState } from "./components/QueryErrorState";
 import { Dashboard } from "./pages/Dashboard";
 import { Timetable } from "./pages/Timetable";
 import { ContentPipelinePage } from "./pages/ops/ContentPipelinePage";
@@ -154,19 +155,37 @@ function CloudAccessGate() {
   });
 
   if (healthQuery.isLoading || (isAuthenticatedMode && sessionQuery.isLoading)) {
-    return <div className="mx-auto max-w-xl py-10 text-sm text-muted-foreground">Loading...</div>;
+    return (
+      <div role="status" aria-live="polite" className="mx-auto max-w-xl py-10 text-sm text-muted-foreground">
+        Loading...
+      </div>
+    );
   }
 
   if (healthQuery.error) {
     return (
-      <div className="mx-auto max-w-xl py-10 text-sm text-destructive">
-        {healthQuery.error instanceof Error ? healthQuery.error.message : "Failed to load app state"}
-      </div>
+      <QueryErrorState
+        className="mx-auto max-w-xl my-10"
+        error={healthQuery.error}
+        fallbackMessage="Failed to load app state."
+        onRetry={() => void healthQuery.refetch()}
+      />
     );
   }
 
   if (isAuthenticatedMode && healthQuery.data?.bootstrapStatus === "bootstrap_pending") {
     return <BootstrapPendingPage hasActiveInvite={healthQuery.data.bootstrapInviteActive} />;
+  }
+
+  if (isAuthenticatedMode && sessionQuery.error) {
+    return (
+      <QueryErrorState
+        className="mx-auto max-w-xl my-10"
+        error={sessionQuery.error}
+        fallbackMessage="Failed to verify your current session."
+        onRetry={() => void sessionQuery.refetch()}
+      />
+    );
   }
 
   if (isAuthenticatedMode && !sessionQuery.data) {

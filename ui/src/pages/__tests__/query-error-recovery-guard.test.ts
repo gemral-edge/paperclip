@@ -75,6 +75,31 @@ export function findUnrecoveredQueryErrors(source: string): number[] {
   return bad;
 }
 
+const SESSION_QUERY_DECL_RE = /const\s+(\w+)\s*=\s*useQuery\s*\(/g;
+
+/** GEM-3077: Phát hiện file gọi authApi.getSession qua useQuery và kiểm tra !<var>.data nhưng bỏ sót <var>.error / <var>.isError. */
+export function findSilentSessionQueryErrors(source: string): number[] {
+  if (!source.includes("authApi.getSession")) return [];
+  const lines = source.split("\n");
+  const bad: number[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? "";
+    SESSION_QUERY_DECL_RE.lastIndex = 0;
+    const m = SESSION_QUERY_DECL_RE.exec(line);
+    if (!m) continue;
+    const varName = m[1];
+    if (!varName) continue;
+    const declWindow = lines.slice(i, Math.min(lines.length, i + 8)).join("\n");
+    if (!declWindow.includes("authApi.getSession")) continue;
+    const checksMissingData = new RegExp(`!\\s*${varName}\\.data\\b`).test(source);
+    const handlesError = new RegExp(`\\b${varName}\\.(?:error|isError)\\b`).test(source);
+    if (checksMissingData && !handlesError) {
+      bad.push(i + 1);
+    }
+  }
+  return bad;
+}
+
 function walkPages(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
     const p = join(dir, name);
@@ -146,15 +171,40 @@ describe("GEM-2999: Query error recovery guard (R11)", () => {
         `const createIssue = useMutation({ mutationFn: async () => {} }); {createIssue.isError && <span className="text-destructive">fail</span>}`,
       ),
     ).toEqual([]);
+
+    expect(
+      findSilentSessionQueryErrors(
+        `const sessionQuery = useQuery({ queryKey: ["s"], queryFn: () => authApi.getSession() });\nif (!sessionQuery.data) return <Navigate to="/auth" />;`,
+      ),
+    ).toEqual([1]);
+
+    expect(
+      findSilentSessionQueryErrors(
+        `const sessionQuery = useQuery({ queryKey: ["s"], queryFn: () => authApi.getSession() });\nif (sessionQuery.error) return <QueryErrorState error={sessionQuery.error} onRetry={() => void sessionQuery.refetch()} />;\nif (!sessionQuery.data) return <Navigate to="/auth" />;`,
+      ),
+    ).toEqual([]);
   });
 
-  it("không có file nào trong paperclip/ui/src/{pages,components} thiếu role=alert hoặc Retry trên nhánh query error", () => {
+  it("không có file nào trong paperclip/ui/src/{App.tsx,pages,components} thiếu role=alert hoặc Retry trên nhánh query error", () => {
     const offenders: string[] = [];
+    const appPath = join(UI_SRC_DIR, "App.tsx");
+    const appSrc = readFileSync(appPath, "utf8");
+    const appBad = [
+      ...findUnrecoveredQueryErrors(appSrc),
+      ...findSilentSessionQueryErrors(appSrc),
+    ];
+    if (appBad.length > 0) {
+      offenders.push(`App.tsx:${appBad.join(",")}`);
+    }
     for (const sub of ["pages", "components"] as const) {
       const baseDir = join(UI_SRC_DIR, sub);
       for (const f of walkPages(baseDir)) {
         const rel = relative(baseDir, f).replace(/\\/g, "/");
-        const lines = findUnrecoveredQueryErrors(readFileSync(f, "utf8"));
+        const src = readFileSync(f, "utf8");
+        const lines = [
+          ...findUnrecoveredQueryErrors(src),
+          ...findSilentSessionQueryErrors(src),
+        ];
         if (lines.length > 0) {
           offenders.push(`${sub}/${rel}:${lines.join(",")}`);
         }
