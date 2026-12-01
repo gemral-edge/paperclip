@@ -775,6 +775,8 @@ export async function startServer(): Promise<StartedServer> {
               logger.warn({ ...result }, "heartbeat timer tick slow");
             }
             schedulerAlerts.recordStaleSkip(result.staleSkipped);
+            // GEM-3119: due agents but 0 timer runs for ≥ 2h → Telegram.
+            schedulerAlerts.recordTimerTick({ due: result.due, enqueued: result.enqueued });
           }),
         // Mark alive on settle (success OR failure), not on invocation — a hung promise
         // that never settles is exactly the failure mode this catches (incident 2026-08-09).

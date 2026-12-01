@@ -7,12 +7,17 @@
  *   (a) ≥ TICK_TIMEOUT_THRESHOLD "timer tick timed out" inside TICK_TIMEOUT_WINDOW_MS
  *   (b) a "Skipping stale cron catch-up" that is NOT right after process start
  *       (right after a restart it is the intended behaviour).
+ *   (c) GEM-3119: scheduled agents stayed DUE for ≥ DUE_NO_ENQUEUE_ALERT_MS while the
+ *       scheduler created 0 timer runs (ticks alive but nothing enqueued). Paused agents
+ *       are never "due", so a deliberate fleet pause does not trigger it; the hourly
+ *       fleet cap always lets ≥ 1 wake through per hour, so it does not either.
  * Each signal has its own cooldown so a long outage sends one message, not hundreds.
  */
 export const TICK_TIMEOUT_WINDOW_MS = 30 * 60_000;
 export const TICK_TIMEOUT_THRESHOLD = 3;
 export const ALERT_COOLDOWN_MS = 60 * 60_000;
 export const RESTART_QUIET_MS = 10 * 60_000;
+export const DUE_NO_ENQUEUE_ALERT_MS = 2 * 60 * 60_000;
 
 type Send = (text: string) => Promise<void>;
 
@@ -23,9 +28,11 @@ export function createSchedulerHealthAlerts(opts: {
 }) {
   const now = opts.now ?? Date.now;
   let timeouts: number[] = [];
-  const lastSentAt: Record<"timeouts" | "stale", number | null> = { timeouts: null, stale: null };
+  type Kind = "timeouts" | "stale" | "dueQuiet";
+  const lastSentAt: Record<Kind, number | null> = { timeouts: null, stale: null, dueQuiet: null };
+  let dueWithoutEnqueueSince: number | null = null;
 
-  const fire = (kind: "timeouts" | "stale", text: string): boolean => {
+  const fire = (kind: Kind, text: string): boolean => {
     const t = now();
     const last = lastSentAt[kind];
     if (last !== null && t - last < ALERT_COOLDOWN_MS) return false;
@@ -55,6 +62,22 @@ export function createSchedulerHealthAlerts(opts: {
         "stale",
         `⚠️ Paperclip: ${count} lịch cron agent bị BỎ (quá hạn ngoài grace) dù server không vừa khởi động — ` +
           `có thể lỡ khung giờ đăng. Kiểm log '[tickTimers] Skipping stale cron catch-up'.`,
+      );
+    },
+    /** One call per finished timer tick. Returns true when an alert was sent. */
+    recordTimerTick(input: { due: number; enqueued: number }): boolean {
+      const t = now();
+      if (input.enqueued > 0 || input.due <= 0) {
+        dueWithoutEnqueueSince = null;
+        return false;
+      }
+      if (dueWithoutEnqueueSince === null) dueWithoutEnqueueSince = t;
+      const quietMs = t - dueWithoutEnqueueSince;
+      if (quietMs < DUE_NO_ENQUEUE_ALERT_MS) return false;
+      return fire(
+        "dueQuiet",
+        `⚠️ Paperclip: ${input.due} agent đến lịch nhưng ${Math.round(quietMs / 60_000)} phút qua không tạo lượt timer nào — ` +
+          `lịch agent đang đứng. Kiểm log '[tickTimers]' + '[fleet-throttle]'.`,
       );
     },
   };

@@ -30,6 +30,19 @@ describe("scheduler wiring guard (GEM-1443)", () => {
     expect(idx).toMatch(/"heartbeat timer tick slow"/);
   });
 
+  it("GEM-3119: catch-up of a lost period + resume baseline + due-quiet watchdog stay wired", () => {
+    const hb = src("services/heartbeat.ts");
+    expect(hb).toMatch(/baselineMs:\s*baseline\.getTime\(\)/);
+    expect(hb).toMatch(/due:\s*fireable\.length/);
+    // one agent's enqueue error must not abort the tick for every agent after it
+    expect(hb).toMatch(/timer enqueue failed for agent; continuing tick/);
+    const agentsSvc = src("services/agents.ts");
+    expect(agentsSvc).toMatch(/shouldKeepCronBaselineOnResume\(\{/);
+    expect(agentsSvc).toMatch(/\.\.\.\(keepBaseline \? \{\} : \{ lastHeartbeatAt: now \}\)/);
+    const idx = src("index.ts");
+    expect(idx).toMatch(/schedulerAlerts\.recordTimerTick\(\{ due: result\.due, enqueued: result\.enqueued \}\)/);
+  });
+
   it("GEM-1500: tickTimers and startServer wire per-agent hash jitter (including first post-restart tick) and tick job stagger", () => {
     const hb = src("services/heartbeat.ts");
     expect(hb).toMatch(/computeJitteredDueAtMs\(\{/);
