@@ -11,6 +11,8 @@ export interface FleetStatus {
   maxRunning: number;
   /** Issues whose run the pause cancelled and that resume will hand back. */
   pendingRequeue: number;
+  /** Agents the button never pauses (server FLEET_PAUSE_EXEMPT_AGENT_IDS). Optional: older servers omit it. */
+  exemptAgentNames?: string[];
 }
 
 export const fleetApi = {

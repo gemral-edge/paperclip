@@ -231,6 +231,11 @@ export function FleetControlBar({ companyId }: { companyId: string }) {
               )}
             </>
           )}
+          {confirm === "pause" && (status.exemptAgentNames?.length ?? 0) > 0 && (
+            <p className="text-xs text-muted-foreground">
+              Không dừng: {status.exemptAgentNames?.join(", ")} (vẫn chạy bình thường).
+            </p>
+          )}
           {status.otherPaused > 0 && (
             <p className="text-xs text-muted-foreground">
               {status.otherPaused} agent đang dừng vì lý do khác (hết quota, ngân sách, tự tay dừng) được giữ nguyên.

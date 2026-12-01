@@ -29,8 +29,22 @@ export function hasHeartbeatSchedule(runtimeConfig: unknown): boolean {
   return cron.length > 0 || asNumber(heartbeat.intervalSec, 0) > 0;
 }
 
-/** Agents the pause button acts on: scheduled + currently able to run. */
-export function isFleetPausable(agent: Pick<AgentRow, "status" | "runtimeConfig">): boolean {
+/**
+ * Agents the fleet button never touches (GEMRAL 2026-12-01, chị Jennie): Trợ Lý NTP is a
+ * personal assistant outside the Gemral ops fleet, so "Tạm dừng toàn đội" must leave it running.
+ * Keyed by id (names can be renamed). Add one id here to exempt another agent.
+ */
+export const FLEET_PAUSE_EXEMPT_AGENT_IDS: ReadonlySet<string> = new Set([
+  "5eb93c7d-05f7-46b3-a637-598d4c86d126", // Trợ Lý NTP
+]);
+
+export function isFleetPauseExempt(agent: Pick<AgentRow, "id">): boolean {
+  return FLEET_PAUSE_EXEMPT_AGENT_IDS.has(agent.id);
+}
+
+/** Agents the pause button acts on: scheduled + currently able to run + not exempt. */
+export function isFleetPausable(agent: Pick<AgentRow, "id" | "status" | "runtimeConfig">): boolean {
+  if (isFleetPauseExempt(agent)) return false;
   if (agent.status === "paused" || agent.status === "terminated" || agent.status === "pending_approval") {
     return false;
   }
@@ -50,6 +64,8 @@ export interface FleetStatus {
   maxRunning: number;
   /** Issues whose run the pause cancelled and that resume would hand back. */
   pendingRequeue: number;
+  /** Names of agents the button never pauses (FLEET_PAUSE_EXEMPT_AGENT_IDS). */
+  exemptAgentNames: string[];
 }
 
 /** Error text heartbeat.cancelActiveForAgent writes on runs cut by a pause. */
@@ -137,6 +153,7 @@ export function fleetPauseService(db: Db) {
       oldestQueuedAt: oldest ? oldest.toISOString() : null,
       maxRunning: readFleetThrottleConfig().maxRunning,
       pendingRequeue: (await runsToRequeue(rows.filter((a) => a.status === "paused" && a.pauseReason === "fleet"))).length,
+      exemptAgentNames: rows.filter(isFleetPauseExempt).map((a) => a.name),
     };
   }
 
