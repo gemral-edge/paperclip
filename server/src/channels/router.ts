@@ -5,7 +5,7 @@
 import { execSync, execFileSync, spawn } from 'node:child_process';
 import { readFileSync, existsSync, readdirSync, mkdtempSync, writeFileSync, mkdirSync, symlinkSync, rmSync, readdirSync as readdirSyncFS } from 'node:fs';
 import { resolve as pathResolve, join as pathJoin } from 'node:path';
-import { tmpdir } from 'node:os';
+import { tmpdir, homedir } from 'node:os';
 import { EventEmitter } from 'node:events';
 import { spawnHidden } from '../spawn-hidden.js';
 import { killProcessTree } from '@paperclipai/adapter-utils/server-utils';
@@ -1322,6 +1322,21 @@ export function extractEnvelopedReply(raw: string): string {
   return raw;
 }
 
+/**
+ * `--conversation <id>` only when agy already has that brain on disk (01/12). agy >= 1.5.20
+ * fails hard on an unknown id instead of auto-creating one. Exported for tests.
+ */
+export function agyConversationArgs(
+  conversationId: string,
+  brainExists: (id: string) => boolean = (id) =>
+    existsSync(pathJoin(homedir(), '.gemini', 'antigravity-cli', 'brain', id)),
+): string[] {
+  const id = conversationId.trim();
+  // Brain dirs are plain ids; anything with path separators can never be one.
+  if (!id || /[\/]/.test(id) || id.includes('..')) return [];
+  return brainExists(id) ? ['--conversation', id] : [];
+}
+
 async function runViaAntigravity(
   config: AgentConfig,
   systemPrompt: string,
@@ -1334,14 +1349,16 @@ async function runViaAntigravity(
   if (signal?.aborted) throw new AgentAbortedError();
   const model = config.model || DEFAULT_ANTIGRAVITY_MODEL; // 21/10: 3.1 Pro bị agy gỡ (GEM-1583)
 
-  // Conversation id passed to agy. If a brain with this id exists, agy RESUMES it;
-  // otherwise agy IGNORES it and auto-creates its OWN brain (we then locate the real
-  // brain + reply via the turnMarker below). So a pre-seeded brain is NOT required —
-  // fall back to the per-customer sessionKey for a stable-ish handle. (Full history
-  // is re-injected via the file pointer each turn, so brain-memory continuity is not
-  // critical for correctness.)
+  // Conversation id passed to agy. If a brain with this id exists, agy RESUMES it.
+  // 01/12: agy >= 1.5.20 (auto-update 29/11 10:27) EXITS 1 with
+  // `error: conversation "<id>" not found` for an unknown id (older agy only warned and
+  // auto-created a brain) → every CSKH/Gem Master reply came back empty ("quá tải" /
+  // agent_silent). We only send --conversation when the brain dir exists (same guard as
+  // the heartbeat adapter, antigravity-local execute.ts); otherwise agy starts a fresh
+  // brain. Full history is re-injected via the file pointer each turn, so nothing is lost.
   const conversationId =
     (config.conversation_id || '').trim() || (sessionKey || '').trim() || `agy-${config.slug}`;
+  const conversationArgs = agyConversationArgs(conversationId);
 
   // 29/10: agent `"sandbox": true` — không khối "NATIVE MCP tools … override", chạy thư mục tạm ngoài dự án
   // (agy không tự nạp GEMINI.md/AGENTS.md của dự án), môi trường không khoá (sandboxedChildEnv).
@@ -1456,21 +1473,21 @@ async function runViaAntigravity(
         ...AGY_STREAM_ARGS,
         '--model', model,
         '--dangerously-skip-permissions',
-        '--conversation', conversationId,
+        ...conversationArgs,
         '-p=', // 1 token: empty -p, prompt comes from stdin (see line ~606 on dropped empty args)
       ]
     : [
         '-p', pointerPrompt,
         '--model', model,
         '--dangerously-skip-permissions',
-        '--conversation', conversationId,
+        ...conversationArgs,
       ];
 
   const streamKey = `${config.slug}:${Date.now()}`;
   const attemptStartedAtMs = Date.now();
   const attemptAccountEmail = getActiveAntigravityAccountEmail();
   streamEvents.emit('agent:start', { agentSlug: config.slug, streamKey });
-  console.log(`[Router] Antigravity ${config.slug}: model=${model}, brain=${conversationId.substring(0, 8)}, ctx=${contextDoc.length} chars`);
+  console.log(`[Router] Antigravity ${config.slug}: model=${model}, brain=${conversationArgs.length ? conversationId.substring(0, 8) : 'new'}, ctx=${contextDoc.length} chars`);
 
   return new Promise<string>((resolve, reject) => {
     // agy is a real .exe → spawnHidden spawns it directly (full path resolved).
