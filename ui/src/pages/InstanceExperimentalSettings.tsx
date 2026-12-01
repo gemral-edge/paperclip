@@ -86,18 +86,21 @@ export function InstanceExperimentalSettings() {
           </div>
           <button
             type="button"
+            role="switch"
+            aria-checked={enableIsolatedWorkspaces}
+            aria-busy={toggleMutation.isPending}
             data-slot="toggle"
             aria-label="Toggle isolated workspaces experimental setting"
             disabled={toggleMutation.isPending}
             className={cn(
-              "relative inline-flex h-5 w-9 items-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-60",
-              enableIsolatedWorkspaces ? "bg-green-600" : "bg-muted",
+              "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60",
+              enableIsolatedWorkspaces ? "bg-green-600" : "bg-muted border-border",
             )}
             onClick={() => toggleMutation.mutate({ enableIsolatedWorkspaces: !enableIsolatedWorkspaces })}
           >
             <span
               className={cn(
-                "inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform",
+                "inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform",
                 enableIsolatedWorkspaces ? "translate-x-4.5" : "translate-x-0.5",
               )}
             />
@@ -110,18 +113,22 @@ export function InstanceExperimentalSettings() {
           <div className="space-y-1.5">
             <h2 className="text-sm font-semibold">Auto-Restart Dev Server When Idle</h2>
             <p className="max-w-2xl text-sm text-muted-foreground">
-              In `pnpm dev:once`, wait for all queued and running local agent runs to finish, then restart the server
-              automatically when backend changes or migrations make the current boot stale.
+              In <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">pnpm dev:once</code>, wait for all
+              queued and running local agent runs to finish, then restart the server automatically when backend changes
+              or migrations make the current boot stale.
             </p>
           </div>
           <button
             type="button"
+            role="switch"
+            aria-checked={autoRestartDevServerWhenIdle}
+            aria-busy={toggleMutation.isPending}
             data-slot="toggle"
             aria-label="Toggle guarded dev-server auto-restart"
             disabled={toggleMutation.isPending}
             className={cn(
-              "relative inline-flex h-5 w-9 items-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-60",
-              autoRestartDevServerWhenIdle ? "bg-green-600" : "bg-muted",
+              "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60",
+              autoRestartDevServerWhenIdle ? "bg-green-600" : "bg-muted border-border",
             )}
             onClick={() =>
               toggleMutation.mutate({ autoRestartDevServerWhenIdle: !autoRestartDevServerWhenIdle })
@@ -129,7 +136,7 @@ export function InstanceExperimentalSettings() {
           >
             <span
               className={cn(
-                "inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform",
+                "inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform",
                 autoRestartDevServerWhenIdle ? "translate-x-4.5" : "translate-x-0.5",
               )}
             />

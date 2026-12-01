@@ -96,7 +96,7 @@ export function PluginSettings() {
   const configSchema = plugin?.manifestJson?.instanceConfigSchema as JsonSchemaNode | undefined;
   const hasConfigSchema = configSchema && configSchema.properties && Object.keys(configSchema.properties).length > 0;
 
-  const { data: configData, isLoading: configLoading } = useQuery({
+  const { data: configData, isLoading: configLoading, error: configError, refetch: refetchConfig } = useQuery({
     queryKey: queryKeys.plugins.config(pluginId!),
     queryFn: () => pluginsApi.getConfig(pluginId!),
     enabled: !!pluginId && !!hasConfigSchema,
@@ -164,11 +164,11 @@ export function PluginSettings() {
   return (
     <div className="space-y-6 max-w-5xl">
       <div className="flex items-center gap-4">
-        <Link to="/instance/settings/plugins">
-          <Button variant="outline" size="icon" className="h-8 w-8">
-            <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
+        <Button variant="outline" size="icon" className="h-11 w-11 sm:h-9 sm:w-9" asChild>
+          <Link to="/instance/settings/plugins" aria-label="Back to plugins">
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          </Link>
+        </Button>
         <div className="flex items-center gap-2">
           <Puzzle className="h-6 w-6 text-muted-foreground" />
           <h1 className="text-xl font-semibold">{plugin.manifestJson.displayName ?? plugin.packageName}</h1>
@@ -244,6 +244,12 @@ export function PluginSettings() {
                     />
                   ))}
                 </div>
+              ) : hasConfigSchema && configError ? (
+                <QueryErrorState
+                  error={configError}
+                  fallbackMessage="Failed to load plugin configuration."
+                  onRetry={() => void refetchConfig()}
+                />
               ) : hasConfigSchema ? (
                 <PluginConfigForm
                   pluginId={pluginId!}
@@ -589,10 +595,16 @@ function PluginConfigForm({ pluginId, schema, initialValues, isLoading, pluginSt
     ...(initialValues ?? {}),
   }));
 
-  // Sync when saved config loads asynchronously — only on first load so we
-  // don't overwrite in-progress user edits if the query refetches (e.g. on
-  // window focus).
+  // Sync when saved config loads asynchronously — only on first load (reset on pluginId change) so we
+  // don't overwrite in-progress user edits if the query refetches (e.g. on window focus).
   const hasHydratedRef = useRef(false);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    hasHydratedRef.current = false;
+  }, [pluginId]);
+  useEffect(() => () => {
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+  }, []);
   useEffect(() => {
     if (initialValues && !hasHydratedRef.current) {
       hasHydratedRef.current = true;
@@ -621,8 +633,9 @@ function PluginConfigForm({ pluginId, schema, initialValues, isLoading, pluginSt
       setSaveMessage({ type: "success", text: "Configuration saved." });
       setTestResult(null);
       queryClient.invalidateQueries({ queryKey: queryKeys.plugins.config(pluginId) });
-      // Clear success message after 3s
-      setTimeout(() => setSaveMessage(null), 3000);
+      // Clear success message after 3s (cancelled cleanly on unmount or re-save)
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = setTimeout(() => setSaveMessage(null), 3000);
     },
     onError: (err: Error) => {
       setSaveMessage({ type: "error", text: err.message || "Failed to save configuration." });
@@ -729,7 +742,7 @@ function PluginConfigForm({ pluginId, schema, initialValues, isLoading, pluginSt
       <div className="flex items-center gap-2 pt-2">
         <Button
           onClick={handleSave}
-          disabled={saveMutation.isPending || !isDirty}
+          disabled={saveMutation.isPending || testMutation.isPending || !isDirty}
           size="sm"
         >
           {saveMutation.isPending ? (
@@ -745,7 +758,7 @@ function PluginConfigForm({ pluginId, schema, initialValues, isLoading, pluginSt
           <Button
             variant="outline"
             onClick={handleTestConnection}
-            disabled={testMutation.isPending}
+            disabled={saveMutation.isPending || testMutation.isPending}
             size="sm"
           >
             {testMutation.isPending ? (
@@ -795,8 +808,9 @@ function formatDuration(ms: number): string {
  * Format an ISO timestamp to a relative time string (e.g., "2m ago").
  */
 function formatRelativeTime(isoString: string): string {
-  const now = Date.now();
   const then = new Date(isoString).getTime();
+  if (Number.isNaN(then)) return "—";
+  const now = Date.now();
   const diffMs = now - then;
 
   if (diffMs < 0) return "just now";
@@ -814,7 +828,9 @@ function formatRelativeTime(isoString: string): string {
  * Format a unix timestamp (ms since epoch) to a locale string.
  */
 function formatTimestamp(epochMs: number): string {
-  return new Date(epochMs).toLocaleString();
+  if (!Number.isFinite(epochMs)) return "—";
+  const dt = new Date(epochMs);
+  return Number.isNaN(dt.getTime()) ? "—" : dt.toLocaleString();
 }
 
 /**

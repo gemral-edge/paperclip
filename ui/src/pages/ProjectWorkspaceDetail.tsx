@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "@/lib/router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { isUuidLike, type ProjectWorkspace } from "@paperclipai/shared";
@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { ChoosePathButton } from "../components/PathInstructionsModal";
 import { QueryErrorState } from "../components/QueryErrorState";
+import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
 import { projectsApi } from "../api/projects";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { useCompany } from "../context/CompanyContext";
@@ -218,6 +219,7 @@ export function ProjectWorkspaceDetail() {
   const [form, setForm] = useState<WorkspaceFormState | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [runtimeActionMessage, setRuntimeActionMessage] = useState<string | null>(null);
+  const hydratedWorkspaceKeyRef = useRef<string | null>(null);
   const routeProjectRef = projectId ?? "";
   const routeWorkspaceId = workspaceId ?? "";
 
@@ -251,9 +253,14 @@ export function ProjectWorkspaceDetail() {
 
   useEffect(() => {
     if (!workspace) return;
+    const syncKey = `${workspace.id}:${workspace.updatedAt ?? ""}`;
+    if (hydratedWorkspaceKeyRef.current === syncKey) return;
+    if (isDirty && hydratedWorkspaceKeyRef.current?.startsWith(`${workspace.id}:`)) return;
+    hydratedWorkspaceKeyRef.current = syncKey;
     setForm(formStateFromWorkspace(workspace));
     setErrorMessage(null);
-  }, [workspace]);
+    setRuntimeActionMessage(null);
+  }, [workspace, isDirty]);
 
   useEffect(() => {
     if (!project) return;
@@ -306,7 +313,7 @@ export function ProjectWorkspaceDetail() {
   const controlRuntimeServices = useMutation({
     mutationFn: (action: "start" | "stop" | "restart") =>
       projectsApi.controlWorkspaceRuntimeServices(project!.id, routeWorkspaceId, action, lookupCompanyId),
-    onSuccess: (result, action) => {
+    onSuccess: (_result, action) => {
       invalidateProject();
       setErrorMessage(null);
       setRuntimeActionMessage(
@@ -322,6 +329,8 @@ export function ProjectWorkspaceDetail() {
       setErrorMessage(error instanceof Error ? error.message : "Failed to control runtime services.");
     },
   });
+
+  useUnsavedChangesGuard(isDirty, updateWorkspace.isPending);
 
   if (projectQuery.isLoading) return <p className="text-sm text-muted-foreground">Loading workspace…</p>;
   if (projectQuery.error) {
@@ -340,7 +349,14 @@ export function ProjectWorkspaceDetail() {
     );
   }
   if (!project || !workspace || !form || !initialState) {
-    return <p className="text-sm text-muted-foreground">Workspace not found for this project.</p>;
+    return (
+      <div className="mx-auto max-w-5xl space-y-3">
+        <p className="text-sm text-muted-foreground">Workspace not found for this project.</p>
+        <Button variant="ghost" size="sm" asChild>
+          <Link to="/projects">Back to projects</Link>
+        </Button>
+      </div>
+    );
   }
 
   const saveChanges = () => {
@@ -597,7 +613,12 @@ export function ProjectWorkspaceDetail() {
               ) : "None"}
             </DetailRow>
             <DetailRow label="Default ref">{workspace.defaultRef ?? "None"}</DetailRow>
-            <DetailRow label="Updated">{new Date(workspace.updatedAt).toLocaleString()}</DetailRow>
+            <DetailRow label="Updated">
+              {(() => {
+                const dt = workspace.updatedAt ? new Date(workspace.updatedAt) : null;
+                return dt && !Number.isNaN(dt.getTime()) ? dt.toLocaleString() : "—";
+              })()}
+            </DetailRow>
           </div>
 
           <div className="rounded-2xl border border-border bg-card p-5">
@@ -649,11 +670,13 @@ export function ProjectWorkspaceDetail() {
                       <div className="space-y-1">
                         <div className="text-sm font-medium">{service.serviceName}</div>
                         <div className="space-y-1 text-xs text-muted-foreground">
-                          {service.url ? (
+                          {service.url && isSafeExternalUrl(service.url) ? (
                             <a href={service.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:underline">
                               {service.url}
                               <ExternalLink className="h-3 w-3" />
                             </a>
+                          ) : service.url ? (
+                            <span className="break-all font-mono">{service.url}</span>
                           ) : null}
                           {service.port ? <div>Port {service.port}</div> : null}
                           <div>{service.command ?? "No command recorded"}</div>
