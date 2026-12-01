@@ -3,14 +3,14 @@
 
 import { useState, useEffect, useRef, useLayoutEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Search, X, ChevronDown, SmilePlus, Bot, Reply, MoreHorizontal, Copy, Pin, Star, ListChecks, RotateCcw, Trash2, Check, Pencil } from "lucide-react";
+import { ImagePlus, Search, X, ChevronDown, SmilePlus, Bot, Reply, MoreHorizontal, Copy, Pin, Star, ListChecks, RotateCcw, Trash2, Check, Pencil } from "lucide-react";
 import { channelsApi, type ChannelSession, type PendingMessage } from "@/api/channels";
 import { is4xx } from "@/api/client";
 import { isHumanSent } from "@/lib/sent-by";
 import { useImageLightbox } from "@/components/ImageLightbox";
 import { type ChannelDisplayMap } from "../UnifiedInbox";
 import { ChatHeader } from "./ChatHeader";
-import { ChatInput } from "./ChatInput";
+import { ChatInput, type ChatInputHandle } from "./ChatInput";
 import { MessageRenderer } from "./MessageRenderer";
 
 import { useToast } from "@/context/ToastContext";
@@ -305,10 +305,54 @@ export function ChatPanel({ conversation: conv, onToggleCustomer, onAction, chan
       })
     : sortedMsgs;
 
+  // Kéo-thả ảnh vào khung chat (01/12) → đẩy vào cùng luồng gửi của nút đính kèm.
+  // Đếm enter/leave vì dragleave bắn cả khi đi qua phần tử con (không đếm = lớp phủ nhấp nháy).
+  const chatInputRef = useRef<ChatInputHandle>(null);
+  const dragDepth = useRef(0);
+  const [dragActive, setDragActive] = useState(false);
+  const isFileDrag = (e: React.DragEvent) => Array.from(e.dataTransfer.types).includes("Files");
+  const handleDragEnter = (e: React.DragEvent) => {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    dragDepth.current += 1;
+    setDragActive(true);
+  };
+  const handleDragOver = (e: React.DragEvent) => {
+    if (!isFileDrag(e)) return;
+    e.preventDefault(); // bắt buộc, không có thì trình duyệt mở ảnh sang tab mới thay vì thả
+    e.dataTransfer.dropEffect = "copy";
+  };
+  const handleDragLeave = (e: React.DragEvent) => {
+    if (!isFileDrag(e)) return;
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setDragActive(false);
+  };
+  const handleDrop = (e: React.DragEvent) => {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    dragDepth.current = 0;
+    setDragActive(false);
+    const files = Array.from(e.dataTransfer.files);
+    if (files.length > 0) void chatInputRef.current?.uploadFiles(files);
+  };
+
   const matchCount = searchQuery ? filteredMsgs.length : 0;
 
   return (
-    <div className="flex flex-col h-full">
+    <div
+      className="relative flex flex-col h-full"
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
+      {dragActive && (
+        <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-primary bg-background/85 text-primary">
+          <ImagePlus className="h-8 w-8" />
+          <p className="text-sm font-medium">Thả ảnh vào đây để gửi</p>
+          <p className="text-xs text-muted-foreground">Gửi được nhiều ảnh cùng lúc</p>
+        </div>
+      )}
       <ChatHeader conversation={conv} onToggleCustomer={onToggleCustomer} onAction={onAction} channelMap={channelMap} onBack={onBack} />
 
       {/* FIX 4: Search bar (slides in on Ctrl+F) */}
@@ -699,6 +743,7 @@ export function ChatPanel({ conversation: conv, onToggleCustomer, onAction, chan
       )}
 
       <ChatInput
+        ref={chatInputRef}
         onSend={handleSend}
         channelName={conv.channel_name}
         threadId={conv.session_key.split(":")[1] || conv.chat_id}

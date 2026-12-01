@@ -2,7 +2,7 @@
 // Ported from ZaloPersonalChat rich input bar
 // With reply-to support (D3)
 
-import { useState, useRef, useCallback, useEffect } from "react";
+import { useState, useRef, useCallback, useEffect, forwardRef, useImperativeHandle } from "react";
 import { Send, Paperclip, Smile, Zap, X, Check, Loader2, CornerUpLeft } from "lucide-react";
 import { channelsApi } from "@/api/channels";
 import { promptDialog } from "@/lib/prompt-dialog";
@@ -78,7 +78,20 @@ interface Props {
   onCancelReply?: () => void;
 }
 
-export function ChatInput({ onSend, channelName, threadId, threadType, replyTo, onCancelReply }: Props) {
+/** Handle cho ChatPanel đẩy file kéo-thả (01/12) vào cùng luồng gửi với nút đính kèm. */
+export interface ChatInputHandle {
+  uploadFiles: (files: File[]) => Promise<void>;
+}
+
+/** Kênh CSKH (in-app) nhận cả tệp; kênh khác (Zalo/FB) chỉ ảnh. */
+export function acceptsFile(channelName: string | undefined, file: File): boolean {
+  return channelName?.startsWith("cskh") ? true : file.type.startsWith("image/");
+}
+
+export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput(
+  { onSend, channelName, threadId, threadType, replyTo, onCancelReply },
+  ref,
+) {
   const [text, setText] = useState("");
   const [uploadError, setUploadError] = useState<string | null>(null);
   // Lỗi khi GỬI TIN (25/07). Trước đây `onSend` reject chỉ khôi phục chữ rồi `throw` tiếp
@@ -177,30 +190,43 @@ export function ChatInput({ onSend, channelName, threadId, threadType, replyTo, 
     }
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !channelName) return;
+  // Gửi LẦN LƯỢT từng file (01/12: kéo-thả nhiều ảnh + chọn nhiều ảnh). Tuần tự để Zalo giữ
+  // đúng thứ tự và không bị giới hạn tốc độ. 1 ảnh lỗi không chặn các ảnh sau; gom lỗi báo 1 lần.
+  const uploadFiles = useCallback(async (files: File[]) => {
+    if (!channelName || files.length === 0) return;
     // BUG-fix 2026-07-01: trước đây truyền threadId="" → route /upload trả 400 rồi
     // catch{} NUỐT lỗi im lặng → chị bấm gửi ảnh không thấy gì. Truyền threadId thật
     // + surface lỗi (route + protocol Zalo trả {success,error}).
     if (!threadId) {
       setUploadError("Không xác định được cuộc trò chuyện để gửi ảnh.");
-      if (fileRef.current) fileRef.current.value = "";
       return;
     }
+    const usable = files.filter((f) => acceptsFile(channelName, f));
+    const skipped = files.length - usable.length;
+    const errors: string[] = [];
+    if (skipped > 0) errors.push(`Bỏ qua ${skipped} tệp không phải ảnh (kênh này chỉ gửi được ảnh).`);
     setUploading(true);
     setUploadError(null);
-    try {
-      const result = await channelsApi.uploadImage(channelName, threadId, file, threadType || "dm");
-      if (!result?.success) {
-        setUploadError(result?.error || "Gửi ảnh thất bại (kênh chưa kết nối hoặc lỗi Zalo).");
+    for (const file of usable) {
+      try {
+        const result = await channelsApi.uploadImage(channelName, threadId, file, threadType || "dm");
+        if (!result?.success) {
+          errors.push(`${file.name}: ${result?.error || "gửi thất bại (kênh chưa kết nối hoặc lỗi Zalo)"}`);
+        }
+      } catch (err: any) {
+        errors.push(`${file.name}: ${err?.message || "gửi thất bại"}`);
       }
-    } catch (err: any) {
-      setUploadError(err?.message || "Gửi ảnh thất bại.");
-    } finally {
-      setUploading(false);
-      if (fileRef.current) fileRef.current.value = "";
     }
+    setUploading(false);
+    if (errors.length > 0) setUploadError(errors.join(" · "));
+  }, [channelName, threadId, threadType]);
+
+  useImperativeHandle(ref, () => ({ uploadFiles }), [uploadFiles]);
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    if (fileRef.current) fileRef.current.value = "";
+    await uploadFiles(files);
   };
 
   return (
@@ -254,6 +280,7 @@ export function ChatInput({ onSend, channelName, threadId, threadType, replyTo, 
           type="file"
           /* CSKH (in-app) gửi được cả ảnh LẪN tệp; Zalo chỉ ảnh (sendImage). */
           accept={channelName?.startsWith("cskh") ? undefined : "image/*"}
+          multiple
           className="hidden"
           onChange={handleFileUpload}
         />
@@ -422,4 +449,4 @@ export function ChatInput({ onSend, channelName, threadId, threadType, replyTo, 
       </div>
     </div>
   );
-}
+});
