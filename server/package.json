@@ -41,7 +41,7 @@
     "clean": "rm -rf dist",
     "start": "node dist/index.js",
     "typecheck": "pnpm --filter @paperclipai/plugin-sdk build && tsc --noEmit",
-    "test:reply-contract": "vitest run agy-timeout-fallback reply-contract reply-gateway-dispatch comment-no-realtime-guard operator-report-leak auto-match-media-regression catalog-derive-parity item-to-media-url-routing catalog-media-source-failclosed"
+    "test:reply-contract": "vitest run agy-timeout-fallback reply-contract reply-gateway-dispatch comment-no-realtime-guard operator-report-leak auto-match-media-regression catalog-derive-parity item-to-media-url-routing catalog-media-source-failclosed router-agy-conversation-args"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.888.0",
