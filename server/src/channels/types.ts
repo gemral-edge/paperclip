@@ -120,6 +120,9 @@ export interface ChannelConfig {
   allow_from?: string[];
   history_limit?: number;
   block_reply?: boolean;
+  /** Mã group (chatId) hiện trong hộp thư dù group_policy='disabled' — chỉ để người đọc/trả lời tay,
+   *  bot không tự trả lời (01/12/2026: group "Photo" với nhân viên kho). */
+  inbox_groups?: string[];
 }
 
 /** Row shape from channel_pending_messages table */
@@ -184,6 +187,8 @@ export interface PolicyResult {
   pass: boolean;
   reason?: string;
   pairingCode?: string;
+  /** Group nằm trong `config.inbox_groups`: lưu vào hộp thư cho người trực, KHÔNG BAO GIỜ để bot trả lời. */
+  inboxOnly?: boolean;
 }
 
 /** Quota check result */

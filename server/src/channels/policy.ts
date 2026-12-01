@@ -17,6 +17,11 @@ export async function check(
   msg: InboundMessage,
   channelConfig: ChannelInstanceRow
 ): Promise<PolicyResult> {
+  // Group được chị chọn hiện trong hộp thư (vd group kho): cho qua để LƯU, consumer tắt auto-reply.
+  if (msg.peerKind === 'group' && isInboxGroup(msg.chatId, channelConfig)) {
+    return { pass: true, inboxOnly: true };
+  }
+
   const policy = msg.peerKind === 'group'
     ? (channelConfig.group_policy || 'disabled')
     : (channelConfig.dm_policy || 'open');
@@ -37,6 +42,12 @@ export async function check(
     default:
       return { pass: false, reason: `Unknown policy: ${policy}` };
   }
+}
+
+/** Group nằm trong `config.inbox_groups` (so theo chatId, kiểu chuỗi). */
+export function isInboxGroup(chatId: string | undefined, channelConfig: ChannelInstanceRow): boolean {
+  const list = channelConfig.config?.inbox_groups;
+  return !!chatId && Array.isArray(list) && list.map(String).includes(String(chatId));
 }
 
 /**

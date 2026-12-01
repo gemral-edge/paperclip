@@ -510,7 +510,8 @@ async function processMessage(
   }
 
   // Typing indicator up-front so the quiet-window wait doesn't feel dead.
-  setAgentTyping(scheduleKey).catch(() => {});
+  // Group chỉ-hộp-thư (inbox_groups) không bao giờ có bot trả lời → không bật "đang gõ".
+  if (!policyResult.inboxOnly) setAgentTyping(scheduleKey).catch(() => {});
 
   scheduleQuietWindow(scheduleKey, {
     channel: msg.channel,
@@ -725,7 +726,8 @@ async function processResolved(
   } catch { /* lỗi tra cứu chặn → xử lý như bình thường (không làm câm kênh) */ }
 
   // ── Step 6: Group @mention gating ──
-  let suppressAutoReply = false;
+  // Group trong config.inbox_groups (policy trả inboxOnly): chỉ lưu hộp thư, KHÔNG bao giờ auto-reply.
+  let suppressAutoReply = merged.peerKind === 'group' && policy.isInboxGroup(merged.chatId, channelConfig);
   if (merged.peerKind === 'group' && channelConfig.require_mention) {
     if (!hasMention(merged.content, channelConfig)) {
       console.log(`${logPrefix} Group message without @mention → inbox only, no auto-reply`);
