@@ -5410,6 +5410,8 @@ export function heartbeatService(db: Db) {
               nowMs: now.getTime(),
               graceMs,
               processStartMs: effectiveProcessStartMs,
+              // GEM-3119: last run ≥ 24h ago → the period is lost; catch up once.
+              baselineMs: baseline.getTime(),
             });
             if (decision === "skip_stale") {
               staleResyncIds.push(agent.id);
@@ -5558,6 +5560,8 @@ export function heartbeatService(db: Db) {
           await new Promise<void>((resolve) => setTimeout(resolve, 2000));
         }
 
+        // GEM-3119 harden: one agent's enqueue error (e.g. budget.blocked throws a 409
+        // conflict) must not abort the whole tick and starve every agent after it.
         const run = await enqueueWakeup(agent.id, {
           source: "timer",
           triggerDetail: "system",
@@ -5574,6 +5578,9 @@ export function heartbeatService(db: Db) {
             // GEM-1443: agent decides whether a late slot still fits its time window.
             late: reason.startsWith("cron_elapsed_late:") || undefined,
           },
+        }).catch((err: unknown) => {
+          logger.warn({ err, agentId: agent.id }, "[tickTimers] timer enqueue failed for agent; continuing tick");
+          return null;
         });
         if (run) {
           enqueued += 1;
@@ -5616,6 +5623,8 @@ export function heartbeatService(db: Db) {
       const durationMs = Date.now() - tickStartedAtMs;
       return {
         checked,
+        // GEM-3119: agents due this tick (after the blocked-only skip) — watchdog input.
+        due: fireable.length,
         enqueued,
         skipped,
         deferredByFleet,

@@ -17,6 +17,7 @@ import { conflict, notFound, unprocessable } from "../errors.js";
 import { normalizeAgentPermissions } from "./agent-permissions.js";
 import { REDACTED_EVENT_VALUE, sanitizeRecord } from "../redaction.js";
 import { uuidAny } from "./sql-any.js";
+import { hasValidCronSchedule, shouldKeepCronBaselineOnResume } from "./cron-catch-up.js";
 
 function hashToken(token: string) {
   return createHash("sha256").update(token).digest("hex");
@@ -433,19 +434,28 @@ export function agentService(db: Db) {
         throw conflict("Pending approval agents cannot be resumed");
       }
 
+      const now = new Date();
+      // GEM-heartbeat-sched-fix (resume): reset the scheduler baseline to "now"
+      // so tickTimers computes nextCronTick(cron, now) instead of using the stale
+      // last-run timestamp. Without this, an agent paused across a cron/interval
+      // boundary is treated as overdue and fires a spurious heartbeat the instant
+      // it is resumed, instead of waiting for the next scheduled time.
+      // GEM-3119: EXCEPT a cron agent whose last run is ≥ 24h old — it lost a whole
+      // period during the pause; keep its baseline so the missed slot runs once.
+      const keepBaseline = shouldKeepCronBaselineOnResume({
+        hasCron: hasValidCronSchedule(existing.runtimeConfig),
+        lastHeartbeatAtMs: existing.lastHeartbeatAt ? new Date(existing.lastHeartbeatAt).getTime() : null,
+        nowMs: now.getTime(),
+      });
+
       const updated = await db
         .update(agents)
         .set({
           status: "idle",
           pauseReason: null,
           pausedAt: null,
-          // GEM-heartbeat-sched-fix (resume): reset the scheduler baseline to "now"
-          // so tickTimers computes nextCronTick(cron, now) instead of using the stale
-          // last-run timestamp. Without this, an agent paused across a cron/interval
-          // boundary is treated as overdue and fires a spurious heartbeat the instant
-          // it is resumed, instead of waiting for the next scheduled time.
-          lastHeartbeatAt: new Date(),
-          updatedAt: new Date(),
+          ...(keepBaseline ? {} : { lastHeartbeatAt: now }),
+          updatedAt: now,
         })
         .where(eq(agents.id, id))
         .returning()
