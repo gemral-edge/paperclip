@@ -262,9 +262,13 @@ router.get('/settings/:channelName', async (req, res) => {
     .from('channel_instances')
     .select('*')
     .eq('name', channelName)
-    .single();
+    .maybeSingle();
 
-  if (error || !data) {
+  // 01/12: lỗi truy vấn (mạng chập) ≠ kênh không có — tách 503/404 như POST /send.
+  if (error) {
+    return res.status(503).json({ error: `Database temporarily unreachable: ${error.message}` });
+  }
+  if (!data) {
     return res.status(404).json({ error: 'Channel not found' });
   }
 
@@ -699,12 +703,19 @@ router.post('/send', async (req, res) => {
   }
 
   // Detect channel type từ DB (cần trước khi forward)
-  const { data: inst } = await supabase
+  // 01/12: `.single()` + bỏ qua `error` ⇒ mạng tới Supabase chập (fetch failed 14:55) bị báo nhầm
+  // 'Kênh "zalo-personal-…" không tồn tại' dù kênh vẫn còn. Lỗi truy vấn = 503 "thử lại", chỉ 0 row mới là 404.
+  const { data: inst, error: instError } = await supabase
     .from('channel_instances')
     .select('channel_type, name')
     .eq('name', channel_name)
-    .single();
+    .maybeSingle();
 
+  if (instError) {
+    return res.status(503).json({
+      error: `Chưa gửi được: mất kết nối tạm tới cơ sở dữ liệu (${instError.message}). Tin CHƯA gửi — bấm gửi lại sau vài giây.`,
+    });
+  }
   if (!inst) {
     return res.status(404).json({ error: `Kênh "${channel_name}" không tồn tại` });
   }
