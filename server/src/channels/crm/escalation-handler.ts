@@ -11,6 +11,7 @@
 // throw out of this module to avoid breaking the inbound message handler.
 
 import { supabase } from '../zalo-personal/supabase.js';
+import { describeCustomerMessage } from './escalation-text.js';
 
 export interface EscalationContext {
   agentSlug: string;
@@ -504,8 +505,8 @@ async function pingTelegramBoard(args: TelegramPingArgs): Promise<boolean> {
     '',
     `*Summary*: ${args.summary}`,
     '',
-    `*Customer said*:`,
-    `> ${args.triggerMessage.substring(0, 300).replace(/\n/g, '\n> ')}`,
+    `*Khách nói*:`,
+    `> ${describeCustomerMessage(args.triggerMessage).replace(/\n/g, '\n> ')}`,
     '',
     args.ticketDisplayId
       ? `*Ticket*: ${args.ticketDisplayId}`
