@@ -11,7 +11,7 @@
 // throw out of this module to avoid breaking the inbound message handler.
 
 import { supabase } from '../zalo-personal/supabase.js';
-import { describeCustomerMessage } from './escalation-text.js';
+import { describeCustomerMessage, parseCustomerMessage } from './escalation-text.js';
 
 export interface EscalationContext {
   agentSlug: string;
@@ -496,6 +496,9 @@ async function pingTelegramBoard(args: TelegramPingArgs): Promise<boolean> {
     : args.priority === 'high' ? '🚨'
     : '⚠️';
   const trainingTag = args.isTraining ? ' [TRAINING]' : '';
+  // Ảnh khách gửi → Telegram hiện ảnh xem trước (link_preview_options) thay cho dán link dài (01/12).
+  const imageUrls = parseCustomerMessage(args.triggerMessage).imageUrls
+    .filter((u) => !/[()\s]/.test(u));
 
   const text = [
     `${emoji} *ESCALATION${trainingTag} — ${args.reason}*`,
@@ -506,7 +509,11 @@ async function pingTelegramBoard(args: TelegramPingArgs): Promise<boolean> {
     `*Summary*: ${args.summary}`,
     '',
     `*Khách nói*:`,
-    `> ${describeCustomerMessage(args.triggerMessage).replace(/\n/g, '\n> ')}`,
+    // Escape ký tự Markdown legacy trong chữ khách để Telegram không từ chối tin (rơi về chữ thô).
+    `> ${describeCustomerMessage(args.triggerMessage).replace(/([_*`[])/g, '\\$1').replace(/\n/g, '\n> ')}`,
+    ...(imageUrls.length
+      ? [imageUrls.slice(0, 5).map((u, i) => `[🖼 Mở ảnh ${i + 1}](${u})`).join(' · ')]
+      : []),
     '',
     args.ticketDisplayId
       ? `*Ticket*: ${args.ticketDisplayId}`
@@ -522,6 +529,9 @@ async function pingTelegramBoard(args: TelegramPingArgs): Promise<boolean> {
     chat_id: TELEGRAM_BOARD_CHAT_ID,
     text,
     parse_mode: 'Markdown',
+    ...(imageUrls.length
+      ? { link_preview_options: { url: imageUrls[0], prefer_large_media: true, show_above_text: false } }
+      : {}),
   };
 
   const post = (payload: Record<string, unknown>) => fetch(url, {
