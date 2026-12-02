@@ -308,6 +308,13 @@ export function issueRoutes(db: Db, storage: StorageService) {
       ? statusRaw.join(",")
       : (statusRaw as string | undefined);
 
+    // Reject a bad limit: quietly returning everything is how callers came to rely on it being ignored.
+    const limit = req.query.limit === undefined ? undefined : Number(req.query.limit);
+    if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 2_147_483_647)) {
+      res.status(400).json({ error: "limit must be a positive integer" });
+      return;
+    }
+
     const result = await svc.list(companyId, {
       status: statusNormalized,
       assigneeAgentId: req.query.assigneeAgentId as string | undefined,
@@ -327,6 +334,7 @@ export function issueRoutes(db: Db, storage: StorageService) {
       includeHidden:
         req.query.includeHidden === "true" || req.query.includeHidden === "1",
       q: req.query.q as string | undefined,
+      limit,
     });
     res.json(result);
   });

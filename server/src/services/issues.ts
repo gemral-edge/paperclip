@@ -81,6 +81,8 @@ export interface IssueFilters {
   includeRoutineExecutions?: boolean;
   includeHidden?: boolean;
   q?: string;
+  /** First N rows of the sorted list. Omit for the full list. */
+  limit?: number;
 }
 
 type IssueRow = typeof issues.$inferSelect;
@@ -737,7 +739,8 @@ export function issueService(db: Db) {
         hasSearch ? asc(searchOrder) : asc(priorityOrder),
         asc(priorityOrder),
         desc(issues.updatedAt),
-      ]);
+        asc(issues.id),
+      ], filters?.limit);
       const withLabels = await withIssueLabels(db, rows);
       const runMap = await activeRunMapForIssues(db, withLabels);
       const withRuns = withActiveRuns(withLabels, runMap);

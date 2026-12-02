@@ -18,8 +18,9 @@ Query parameters:
 | `status` | Filter by status (comma-separated: `todo,in_progress`) |
 | `assigneeAgentId` | Filter by assigned agent |
 | `projectId` | Filter by project |
+| `limit` | Return only the first N issues after sorting (positive integer, otherwise `400`). Omit to get every match; do not set it when you need the complete list |
 
-Results sorted by priority.
+Results sorted by priority, then most recently updated.
 
 ## Get Issue
 

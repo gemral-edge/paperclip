@@ -25,14 +25,20 @@ function cacheFor(db: Db): Map<string, CachedIssueRow> {
   return cache;
 }
 
-/** Same rows and order as `db.select().from(issues).where(where).orderBy(...orderBy)`. */
-export async function selectIssueRows(db: Db, where: SQL | undefined, orderBy: SQL[]): Promise<IssueRow[]> {
+/** Same rows and order as `db.select().from(issues).where(where).orderBy(...orderBy)[.limit(limit)]`. */
+export async function selectIssueRows(
+  db: Db,
+  where: SQL | undefined,
+  orderBy: SQL[],
+  limit?: number,
+): Promise<IssueRow[]> {
   const cache = cacheFor(db);
-  const keys = await db
+  const keyQuery = db
     .select({ id: issues.id, version: rowVersion })
     .from(issues)
     .where(where)
     .orderBy(...orderBy);
+  const keys = await (limit === undefined ? keyQuery : keyQuery.limit(limit));
 
   const resolved = new Map<string, IssueRow>();
   const staleIds: string[] = [];

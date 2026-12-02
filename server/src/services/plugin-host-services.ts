@@ -759,7 +759,8 @@ export function buildHostServices(
       async list(params) {
         const companyId = ensureCompanyId(params.companyId);
         await ensurePluginAvailableForCompany(companyId);
-        return applyWindow((await issues.list(companyId, params as any)) as Issue[], params);
+        // applyWindow owns limit/offset; a limit applied in SQL first would cut rows the offset still needs.
+        return applyWindow((await issues.list(companyId, { ...params, limit: undefined } as any)) as Issue[], params);
       },
       async get(params) {
         const companyId = ensureCompanyId(params.companyId);

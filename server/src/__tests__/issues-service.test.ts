@@ -230,6 +230,35 @@ describeEmbeddedPostgres("issueService.list participantAgentId", () => {
     expect(result.map((issue) => issue.id)).toEqual([matchedIssueId]);
   });
 
+  it("applies limit in SQL after priority order, with a stable order for equal timestamps", async () => {
+    const companyId = randomUUID();
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Paperclip",
+      issuePrefix: `T${companyId.replace(/-/g, "").slice(0, 6).toUpperCase()}`,
+      requireBoardApprovalForNewAgents: false,
+    });
+    const updatedAt = new Date("2026-12-01T00:00:00.000Z");
+    await db.insert(issues).values(
+      Array.from({ length: 6 }, (_, i) => ({
+        id: randomUUID(),
+        companyId,
+        title: `issue ${i}`,
+        status: "todo",
+        priority: i === 5 ? "critical" : "medium",
+        updatedAt,
+      })),
+    );
+
+    const all = await svc.list(companyId);
+    expect(all).toHaveLength(6);
+    expect(all[0].priority).toBe("critical");
+    for (const limit of [1, 3, 6, 50]) {
+      const page = await svc.list(companyId, { limit });
+      expect(page.map((row) => row.id)).toEqual(all.slice(0, limit).map((row) => row.id));
+    }
+  });
+
   it("filters issues by execution workspace id", async () => {
     const companyId = randomUUID();
     const projectId = randomUUID();
