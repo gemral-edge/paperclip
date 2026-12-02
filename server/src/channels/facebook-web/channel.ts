@@ -47,8 +47,6 @@ import type { OutboundMessage } from '../types.js';
 
 const MASTER_KEY =
   process.env.FACEBOOK_WEB_ENCRYPTION_KEY || 'gemral-fb-web-default-key-change-me';
-const TELEGRAM_BOT_TOKEN =
-  process.env.TELEGRAM_BOT_TOKEN || '8782931741:AAF6v6ju5N5qF2EWFIKZg_5HTNr9yOnsiQ0';
 const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID || '6486938519';
 
 // Health check every 2 minutes
@@ -67,11 +65,17 @@ function sendTelegramAlert(channelName: string, text: string): void {
   const last = lastAlertAt.get(channelName) || 0;
   if (now - last < ALERT_COOLDOWN_MS) return;
   lastAlertAt.set(channelName, now);
+  // Read at send time: this module may be imported before the .env files are loaded. Never hardcode (public repo).
+  const botToken = process.env.TELEGRAM_BOT_TOKEN;
+  if (!botToken) {
+    console.error('[FbWeb Telegram] TELEGRAM_BOT_TOKEN is not set, alert not sent');
+    return;
+  }
   const body = JSON.stringify({ chat_id: TELEGRAM_CHAT_ID, text, parse_mode: 'HTML' });
   const req = https.request(
     {
       hostname: 'api.telegram.org',
-      path: `/bot${TELEGRAM_BOT_TOKEN}/sendMessage`,
+      path: `/bot${botToken}/sendMessage`,
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
     },
