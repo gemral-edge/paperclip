@@ -9,6 +9,7 @@ import { httpLogger, errorHandler } from "./middleware/index.js";
 import { actorMiddleware } from "./middleware/auth.js";
 import { boardMutationGuard } from "./middleware/board-mutation-guard.js";
 import { remoteApiKeyGuard } from "./middleware/remote-api-key-guard.js";
+import { readServerSecret } from "./server-only-secrets.js";
 import { privateHostnameGuard, resolvePrivateHostnameAllowSet } from "./middleware/private-hostname-guard.js";
 import { healthRoutes } from "./routes/health.js";
 import { companyRoutes } from "./routes/companies.js";
@@ -162,7 +163,7 @@ export async function createApp(
   // Require PAPERCLIP_API_KEY for REMOTE (Cloudflare-tunnel) requests so the public
   // gemops.gemcapitalholding.com hostname cannot reach the control plane unauthenticated.
   // Local (loopback) requests and self-authenticating webhooks are exempt.
-  api.use(remoteApiKeyGuard(process.env.PAPERCLIP_REMOTE_API_KEY || ""));
+  api.use(remoteApiKeyGuard(readServerSecret("PAPERCLIP_REMOTE_API_KEY") || ""));
   api.use(
     "/health",
     healthRoutes(db, {

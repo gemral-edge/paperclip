@@ -64,6 +64,7 @@ import { startEventLoopMonitor } from "./services/event-loop-monitor.js";
 import { resolvePaperclipInstanceRoot } from "./home-paths.js";
 import { createStorageServiceFromConfig } from "./storage/index.js";
 import { printStartupBanner } from "./startup-banner.js";
+import { readServerSecret, sealServerSecrets } from "./server-only-secrets.js";
 import { getBoardClaimWarningUrl, initializeBoardClaimChallenge } from "./board-claim.js";
 import { maybePersistWorktreeRuntimePorts } from "./worktree-config.js";
 
@@ -116,6 +117,8 @@ export async function startServer(): Promise<StartedServer> {
     );
   }
   let config = loadConfig();
+  // GEM-3186: from here on no child process can inherit the signing / guard keys.
+  sealServerSecrets();
   if (process.env.PAPERCLIP_SECRETS_PROVIDER === undefined) {
     process.env.PAPERCLIP_SECRETS_PROVIDER = config.secretsProvider;
   }
@@ -565,7 +568,7 @@ export async function startServer(): Promise<StartedServer> {
       resolveBetterAuthSessionFromHeaders,
     } = await import("./auth/better-auth.js");
     const betterAuthSecret =
-      process.env.BETTER_AUTH_SECRET?.trim() ?? process.env.PAPERCLIP_AGENT_JWT_SECRET?.trim();
+      readServerSecret("BETTER_AUTH_SECRET")?.trim() ?? readServerSecret("PAPERCLIP_AGENT_JWT_SECRET")?.trim();
     if (!betterAuthSecret) {
       throw new Error(
         "authenticated mode requires BETTER_AUTH_SECRET (or PAPERCLIP_AGENT_JWT_SECRET) to be set",

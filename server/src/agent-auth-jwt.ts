@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { readServerSecret } from "./server-only-secrets.js";
 
 interface JwtHeader {
   alg: string;
@@ -26,7 +27,7 @@ function parseNumber(value: string | undefined, fallback: number) {
 }
 
 function jwtConfig() {
-  const secret = process.env.PAPERCLIP_AGENT_JWT_SECRET;
+  const secret = readServerSecret("PAPERCLIP_AGENT_JWT_SECRET");
   if (!secret) return null;
 
   return {

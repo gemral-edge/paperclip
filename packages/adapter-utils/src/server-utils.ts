@@ -1067,6 +1067,21 @@ export async function ensureCommandResolvable(command: string, cwd: string, env:
   throw new Error(`Command not found in PATH: "${command}"`);
 }
 
+/**
+ * Env vars only the Paperclip server process may hold (signing / guard / master keys).
+ * A child needs the already-signed run token (PAPERCLIP_API_KEY), never the key that signs it.
+ * GEM-3186: agents printed PAPERCLIP_AGENT_JWT_SECRET into run logs 3 times via `env | grep PAPERCLIP`.
+ * SSOT list: the server also removes these from its own process.env at boot (server/src/server-only-secrets.ts).
+ */
+export const SERVER_ONLY_ENV_KEYS = [
+  "PAPERCLIP_AGENT_JWT_SECRET",
+  "BETTER_AUTH_SECRET",
+  "PAPERCLIP_REMOTE_API_KEY",
+  "PAPERCLIP_SECRETS_MASTER_KEY",
+] as const;
+
+export type ServerOnlyEnvKey = (typeof SERVER_ONLY_ENV_KEYS)[number];
+
 export async function runChildProcess(
   runId: string,
   command: string,
@@ -1099,6 +1114,10 @@ export async function runChildProcess(
       "CLAUDE_CODE_PARENT_SESSION",
     ] as const;
     for (const key of CLAUDE_CODE_NESTING_VARS) {
+      delete rawMerged[key];
+    }
+
+    for (const key of SERVER_ONLY_ENV_KEYS) {
       delete rawMerged[key];
     }
 
