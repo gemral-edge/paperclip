@@ -101,7 +101,7 @@ describe("handleEscalation noPause (agent_silent alert)", () => {
     expect(bodies.length).toBe(2);
     expect(bodies[0].parse_mode).toBe("Markdown");
     expect(bodies[1].parse_mode).toBeUndefined();
-    expect(bodies[1].text).toContain("a_b_c");
+    expect(bodies[1].text).toContain("Mã đơn của em là a\_b\_c");
   });
 
   it("closureIntent: tạo ticket status='resolved', không pause, và BỎ QUA Telegram ping (GEM-1572)", async () => {
