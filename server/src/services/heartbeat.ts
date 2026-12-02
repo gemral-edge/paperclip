@@ -3,7 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import { execFile as execFileCallback } from "node:child_process";
 import { promisify } from "node:util";
-import { and, asc, desc, eq, gt, inArray, notInArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, notInArray, sql, type SQL } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import type { BillingType, ExecutionWorkspace, ExecutionWorkspaceConfig } from "@paperclipai/shared";
 import {
@@ -321,6 +321,25 @@ async function ensureManagedProjectWorkspace(input: {
   }
 }
 
+// Egress fix 2026-12-02: stdout_excerpt averages ~28KB/row and result_json ~6KB, so a 500-row list
+// cost ~17MB of Supabase pooler egress per poll. Lists only render a short preview, so cut both
+// in SQL — trimming after the rows arrive saves nothing. Full values: GET /heartbeat-runs/:id.
+const RUN_LIST_EXCERPT_CHARS = 500;
+const RUN_RESULT_TEXT_KEYS = ["summary", "result", "message", "error"] as const;
+const RUN_RESULT_COST_KEYS = ["total_cost_usd", "cost_usd", "costUsd"] as const;
+const runResultSummarySql = sql`case when jsonb_typeof(${heartbeatRuns.resultJson}) = 'object' then jsonb_strip_nulls(jsonb_build_object(${sql.join(
+  [
+    ...RUN_RESULT_TEXT_KEYS.map(
+      (key) =>
+        sql`${sql.raw(`'${key}'`)}, case when jsonb_typeof(${heartbeatRuns.resultJson} -> ${sql.raw(`'${key}'`)}) = 'string' then left(${heartbeatRuns.resultJson} ->> ${sql.raw(`'${key}'`)}, 500) end`,
+    ),
+    ...RUN_RESULT_COST_KEYS.map(
+      (key) => sql`${sql.raw(`'${key}'`)}, ${heartbeatRuns.resultJson} -> ${sql.raw(`'${key}'`)}`,
+    ),
+  ],
+  sql`, `,
+)})) end`.mapWith(heartbeatRuns.resultJson) as SQL<Record<string, unknown> | null>;
+
 const heartbeatRunListColumns = {
   id: heartbeatRuns.id,
   companyId: heartbeatRuns.companyId,
@@ -335,7 +354,7 @@ const heartbeatRunListColumns = {
   exitCode: heartbeatRuns.exitCode,
   signal: heartbeatRuns.signal,
   usageJson: heartbeatRuns.usageJson,
-  resultJson: heartbeatRuns.resultJson,
+  resultJson: runResultSummarySql,
   sessionIdBefore: heartbeatRuns.sessionIdBefore,
   sessionIdAfter: heartbeatRuns.sessionIdAfter,
   logStore: heartbeatRuns.logStore,
@@ -343,7 +362,7 @@ const heartbeatRunListColumns = {
   logBytes: heartbeatRuns.logBytes,
   logSha256: heartbeatRuns.logSha256,
   logCompressed: heartbeatRuns.logCompressed,
-  stdoutExcerpt: heartbeatRuns.stdoutExcerpt,
+  stdoutExcerpt: sql<string | null>`left(${heartbeatRuns.stdoutExcerpt}, ${sql.raw(String(RUN_LIST_EXCERPT_CHARS))})`,
   stderrExcerpt: heartbeatRuns.stderrExcerpt,
   errorCode: heartbeatRuns.errorCode,
   externalRunId: heartbeatRuns.externalRunId,
@@ -380,9 +399,9 @@ const heartbeatRunSummaryColumns = {
   logRef: heartbeatRuns.logRef,
   logBytes: heartbeatRuns.logBytes,
   logSha256: heartbeatRuns.logSha256,
-  logCompressed: heartbeatRuns.logCompressed,
-  stdoutExcerpt: heartbeatRuns.stdoutExcerpt,
+  // stderr is tiny (~40B avg) and fleet_night_review.py classifies failures from it.
   stderrExcerpt: heartbeatRuns.stderrExcerpt,
+  logCompressed: heartbeatRuns.logCompressed,
   errorCode: heartbeatRuns.errorCode,
   externalRunId: heartbeatRuns.externalRunId,
   processPid: heartbeatRuns.processPid,
@@ -1173,6 +1192,22 @@ export function heartbeatService(db: Db) {
   async function getRun(runId: string) {
     return db
       .select()
+      .from(heartbeatRuns)
+      .where(eq(heartbeatRuns.id, runId))
+      .then((rows) => rows[0] ?? null);
+  }
+
+  // Egress fix 2026-12-02: pollers (log/events every 2s, ×16 runs on the dashboard) only need these
+  // columns. getRun pulls the whole row (~35-44KB once the run has finished).
+  async function getRunAccess(runId: string) {
+    return db
+      .select({
+        id: heartbeatRuns.id,
+        companyId: heartbeatRuns.companyId,
+        logStore: heartbeatRuns.logStore,
+        logRef: heartbeatRuns.logRef,
+        executionWorkspaceId: sql<string | null>`${heartbeatRuns.contextSnapshot} ->> 'executionWorkspaceId'`,
+      })
       .from(heartbeatRuns)
       .where(eq(heartbeatRuns.id, runId))
       .then((rows) => rows[0] ?? null);
@@ -5218,6 +5253,7 @@ export function heartbeatService(db: Db) {
     },
 
     getRun,
+    getRunAccess,
 
     getRuntimeState: async (agentId: string) => {
       const state = await getRuntimeState(agentId);
@@ -5292,9 +5328,10 @@ export function heartbeatService(db: Db) {
         .orderBy(asc(heartbeatRunEvents.seq))
         .limit(Math.max(1, Math.min(limit, 1000))),
 
-    readLog: async (runId: string, opts?: { offset?: number; limitBytes?: number }) => {
-      const run = await getRun(runId);
-      if (!run) throw notFound("Heartbeat run not found");
+    readLog: async (
+      run: { id: string; logStore: string | null; logRef: string | null },
+      opts?: { offset?: number; limitBytes?: number },
+    ) => {
       if (!run.logStore || !run.logRef) throw notFound("Run log not found");
 
       const result = await runLogStore.read(
@@ -5306,7 +5343,7 @@ export function heartbeatService(db: Db) {
       );
 
       return {
-        runId,
+        runId: run.id,
         store: run.logStore,
         logRef: run.logRef,
         ...result,

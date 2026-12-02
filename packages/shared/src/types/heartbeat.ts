@@ -47,7 +47,7 @@ export interface HeartbeatRun {
 // (full) gán được cho param nhận HeartbeatRunSummary (superset), nên caller full vẫn tương thích.
 export type HeartbeatRunSummary = Omit<
   HeartbeatRun,
-  "usageJson" | "resultJson" | "contextSnapshot"
+  "usageJson" | "resultJson" | "contextSnapshot" | "stdoutExcerpt"
 >;
 
 export interface HeartbeatRunEvent {

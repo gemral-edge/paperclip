@@ -35,12 +35,15 @@ export function activityRoutes(db: Db) {
 
     const rawScope = req.query.scope as string | undefined;
     const scope = rawScope === "timetable" ? "timetable" : undefined;
+    const parsedLimit = Number.parseInt(String(req.query.limit ?? ""), 10);
+    const limit = parsedLimit > 0 ? Math.min(parsedLimit, 5000) : undefined;
     const filters = {
       companyId,
       agentId: req.query.agentId as string | undefined,
       entityType: req.query.entityType as string | undefined,
       entityId: req.query.entityId as string | undefined,
       scope,
+      limit,
     } as const;
     const result = await svc.list(filters);
     res.json(result);

@@ -13,7 +13,12 @@ export interface ActivityFilters {
    * Scope and entityType are mutually exclusive; scope wins when both are set.
    */
   scope?: "timetable";
+  limit?: number;
 }
+
+// Egress fix 2026-12-02: the unfiltered feed returned all ~38k rows (~20MB) on every dashboard
+// refresh. Entity/agent/scope-filtered reads stay unbounded (orchestrator needs full pause history).
+const DEFAULT_FEED_LIMIT = 500;
 
 const SCOPE_ENTITY_TYPES: Record<NonNullable<ActivityFilters["scope"]>, string[]> = {
   timetable: ["timetable_note", "timetable_manual_row"],
@@ -38,7 +43,10 @@ export function activityService(db: Db) {
         conditions.push(eq(activityLog.entityId, filters.entityId));
       }
 
-      return db
+      const isFiltered = Boolean(filters.agentId || filters.scope || filters.entityType || filters.entityId);
+      const limit = filters.limit ?? (isFiltered ? undefined : DEFAULT_FEED_LIMIT);
+
+      const query = db
         .select({ activityLog })
         .from(activityLog)
         .leftJoin(
@@ -58,7 +66,8 @@ export function activityService(db: Db) {
           ),
         )
         .orderBy(desc(activityLog.createdAt))
-        .then((rows) => rows.map((r) => r.activityLog));
+        .$dynamic();
+      return (limit ? query.limit(limit) : query).then((rows) => rows.map((r) => r.activityLog));
     },
 
     forIssue: (issueId: string) =>

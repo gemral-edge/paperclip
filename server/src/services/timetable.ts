@@ -339,7 +339,8 @@ async function fetchHeartbeatRuns(
       invocationSource: heartbeatRuns.invocationSource,
       triggerDetail: heartbeatRuns.triggerDetail,
       error: heartbeatRuns.error,
-      stdoutExcerpt: heartbeatRuns.stdoutExcerpt,
+      // Egress fix 2026-12-02: preview only — the full excerpt is ~28KB/row.
+      stdoutExcerpt: sql<string | null>`left(${heartbeatRuns.stdoutExcerpt}, 500)`,
       agentId: heartbeatRuns.agentId,
       agentName: agents.name,
       agentConfig: agents.adapterConfig,

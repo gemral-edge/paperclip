@@ -8,6 +8,7 @@ import { queryKeys } from "../../lib/queryKeys";
 
 const LOG_POLL_INTERVAL_MS = 2000;
 const LOG_READ_LIMIT_BYTES = 256_000;
+const FINISHED_RUN_FINAL_READS = 2;
 
 interface UseLiveRunTranscriptsOptions {
   runs: LiveRunForIssue[];
@@ -68,6 +69,9 @@ export function useLiveRunTranscripts({
   const seenChunkKeysRef = useRef(new Set<string>());
   const pendingLogRowsByRunRef = useRef(new Map<string, string>());
   const logOffsetByRunRef = useRef(new Map<string, number>());
+  // Finished runs never grow: after two end-of-log reads stop polling them (the dashboard shows up
+  // to 16 runs, mostly finished, and used to re-read every one of them every 2s forever).
+  const finishedReadsByRunRef = useRef(new Map<string, number>());
   const { data: generalSettings } = useQuery({
     queryKey: queryKeys.instance.generalSettings,
     queryFn: () => instanceSettingsApi.getGeneral(),
@@ -124,6 +128,9 @@ export function useLiveRunTranscripts({
         pendingLogRowsByRunRef.current.delete(key);
       }
     }
+    for (const runId of finishedReadsByRunRef.current.keys()) {
+      if (!knownRunIds.has(runId)) finishedReadsByRunRef.current.delete(runId);
+    }
     for (const runId of logOffsetByRunRef.current.keys()) {
       if (!knownRunIds.has(runId)) {
         logOffsetByRunRef.current.delete(runId);
@@ -136,13 +143,22 @@ export function useLiveRunTranscripts({
 
     let cancelled = false;
 
+    const countFinishedRead = (run: LiveRunForIssue) => {
+      if (!isTerminalStatus(run.status)) return;
+      const reads = finishedReadsByRunRef.current;
+      reads.set(run.id, (reads.get(run.id) ?? 0) + 1);
+    };
+
     const readRunLog = async (run: LiveRunForIssue) => {
+      if ((finishedReadsByRunRef.current.get(run.id) ?? 0) >= FINISHED_RUN_FINAL_READS) return;
       const offset = logOffsetByRunRef.current.get(run.id) ?? 0;
       try {
         const result = await heartbeatsApi.log(run.id, offset, LOG_READ_LIMIT_BYTES);
         if (cancelled) return;
 
         appendChunks(run.id, parsePersistedLogContent(run.id, result.content, pendingLogRowsByRunRef.current));
+
+        if (result.nextOffset === undefined || result.content.length === 0) countFinishedRead(run);
 
         if (result.nextOffset !== undefined) {
           logOffsetByRunRef.current.set(run.id, result.nextOffset);
@@ -153,6 +169,7 @@ export function useLiveRunTranscripts({
         }
       } catch {
         // Ignore log read errors while output is initializing.
+        if (!cancelled) countFinishedRead(run);
       }
     };
 
@@ -162,6 +179,7 @@ export function useLiveRunTranscripts({
 
     void readAll();
     const interval = window.setInterval(() => {
+      if (document.hidden) return;
       void readAll();
     }, LOG_POLL_INTERVAL_MS);
 
