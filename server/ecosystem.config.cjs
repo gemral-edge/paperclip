@@ -7,8 +7,46 @@
 //
 // Override log dir via env: PAPERCLIP_PM2_LOG_DIR=/path/to/logs pm2 start ...
 
+const fs = require('fs');
 const path = require('path');
 const os = require('os');
+
+// GEM-3226: Node v24.15.0 (libuv 1.51.0) dính lỗi libuv#5107 (uninitialized OSVERSIONINFOW trong
+// uv__tcp_keepalive) gây crash 0xC0000409 STATUS_STACK_BUFFER_OVERRUN trên Windows.
+// Chọn bản Node v24.x >= 24.16.0 cao nhất trong C:\nvm (trả về đường dẫn KHÔNG có `.exe`
+// để khớp `RegExp('node$').test(interpreter)` trong PM2 ForkMode.js).
+function resolvePaperclipNodeInterpreter(nvmRoot = 'C:\\nvm', platform = process.platform) {
+  if (platform !== 'win32') return 'node';
+  try {
+    const entries = fs.readdirSync(nvmRoot, { withFileTypes: true });
+    let best = null;
+    for (const ent of entries) {
+      if (!ent.isDirectory()) continue;
+      const m = /^v24\.(\d+)\.(\d+)$/.exec(ent.name);
+      if (!m) continue;
+      const minor = Number(m[1]);
+      const patch = Number(m[2]);
+      if (minor < 16) continue;
+      const exePath = path.join(nvmRoot, ent.name, 'node.exe');
+      if (!fs.existsSync(exePath)) continue;
+      if (!best || minor > best.minor || (minor === best.minor && patch > best.patch)) {
+        best = { minor, patch, interpreter: path.join(nvmRoot, ent.name, 'node') };
+      }
+    }
+    if (best) return best.interpreter;
+  } catch {
+    // fallback to PATH 'node'
+  }
+  return 'node';
+}
+
+const RESOLVED_NODE_INTERPRETER = resolvePaperclipNodeInterpreter();
+const RESOLVED_NODE_BIN_DIR =
+  RESOLVED_NODE_INTERPRETER !== 'node' ? path.dirname(RESOLVED_NODE_INTERPRETER) : null;
+const PATH_SEP = process.platform === 'win32' ? ';' : ':';
+const RESOLVED_PATH = RESOLVED_NODE_BIN_DIR
+  ? [RESOLVED_NODE_BIN_DIR, process.env.PATH || ''].filter(Boolean).join(PATH_SEP)
+  : process.env.PATH;
 
 // Default log dir: ~/.paperclip/logs (portable across machines/users)
 const LOG_DIR =
@@ -23,7 +61,7 @@ module.exports = {
       script: 'node_modules/tsx/dist/cli.mjs',
       args: 'src/index.ts',
       cwd: __dirname,
-      interpreter: 'node',
+      interpreter: RESOLVED_NODE_INTERPRETER,
 
       // Restart policy
       autorestart: true,
@@ -47,6 +85,7 @@ module.exports = {
       // No log_date_format — pino already adds [HH:mm:ss] prefix itself
 
       env: {
+        ...(RESOLVED_PATH ? { PATH: RESOLVED_PATH } : {}),
         NODE_ENV: 'development',
         NODE_OPTIONS: `--max-old-space-size=4096 --report-on-fatalerror --report-directory="${CRASH_REPORT_DIR}"`,
         // Force ANSI colors from pino-pretty even though stdout isn't a TTY

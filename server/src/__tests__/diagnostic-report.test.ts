@@ -44,7 +44,12 @@ describe("diagnostic-report (GEM-2737)", () => {
   it("keeps ecosystem.config.cjs synced with 2G restart limit and POSIX NODE_OPTIONS", () => {
     const ecoPath = path.resolve(__dirname, "../../ecosystem.config.cjs");
     const eco = require(ecoPath) as {
-      apps: Array<{ name: string; max_memory_restart: string; env: Record<string, string> }>;
+      apps: Array<{
+        name: string;
+        interpreter?: string;
+        max_memory_restart: string;
+        env: Record<string, string>;
+      }>;
     };
     const app = eco.apps.find((a) => a.name === "paperclip-server");
     expect(app).toBeDefined();
@@ -54,5 +59,12 @@ describe("diagnostic-report (GEM-2737)", () => {
     expect(nodeOpts).toContain("--report-on-fatalerror");
     expect(nodeOpts).toContain("--report-directory=");
     expect(nodeOpts).not.toContain("\\");
+    if (process.platform === "win32" && fs.existsSync("C:\\nvm\\v24.22.3\\node.exe")) {
+      expect(app?.interpreter).toMatch(/node$/);
+      expect(app?.interpreter).not.toMatch(/\.exe$/i);
+      const m = /v24\.(\d+)\.(\d+)/.exec(app?.interpreter ?? "");
+      expect(m).not.toBeNull();
+      expect(Number(m?.[1])).toBeGreaterThanOrEqual(16);
+    }
   });
 });

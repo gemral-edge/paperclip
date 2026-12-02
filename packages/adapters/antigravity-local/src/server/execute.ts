@@ -113,7 +113,7 @@ const PAPERCLIP_SKILL_POINTER_PATH =
 // into `instructionsPrefix` inside the `if (instructionsFilePath) { try {...} }`
 // block, so any run where the AGENTS.md path was missing or unreadable silently
 // dropped the pointer and the agent would go try to invent API shapes.
-function renderPaperclipSkillPointer(
+export function renderPaperclipSkillPointer(
   env: Record<string, string>,
   instructionsFilePath: string,
 ): string {
@@ -151,6 +151,12 @@ function renderPaperclipSkillPointer(
     "   - `memory/agents/{your-role-slug}/daily/` — your recent daily logs.",
     "",
     "Rule: NEVER self-invent a Python/shell script to replicate what a SOP already describes. Đọc SOP trước — nếu thiếu thì propose cập nhật SOP, không viết ad-hoc script thay thế.",
+    "",
+    "## ⛔ CẤM TỰ VIẾT SCRIPT .tmp/*commit*.py / DỰNG WORKTREE (HARD RULE — GEM-2924 / GEM-3226)",
+    "- TUYỆT ĐỐI CẤM tạo hoặc chạy script trong `.tmp/` / `tmp/` mang tên chứa `commit`/`push`/`wt`/`worktree` (vd `.tmp/build_clean_*_commit.py`, `.tmp/update_wt_*.py`) hoặc chứa `git worktree add` / `git commit` / `git commit-tree` / `GIT_INDEX_FILE`.",
+    "- Cách commit & đẩy DUY NHẤT hợp lệ: `git commit --only -m \"<msg>\" -- <file1> <file2>` rồi `PYTHONUTF8=1 python scripts/push_via_worktree.py <hash>` (trên `agy` lệnh tự tách nền và trả về <1s).",
+    "- Nếu file chung (vd `shared/search-intent-maps.json`) có hunk bẩn của phiên khác khiến pathspec cuốn lỗi: KHÔNG tự viết script `.tmp/*commit*.py` / `commit-tree`; chỉnh trực tiếp/chờ hoặc báo `blocked`.",
+    "- Lệnh commit/push bị đẩy xuống nền (`task-XX`) PHẢI đợi hoàn tất bằng `manage_task` trước khi kết thúc lượt — CẤM bỏ dở.",
     "",
     "## WRITE-BACK LOOP (ghi memory mỗi khi có lesson)",
     "- Bài học áp dụng ≥2 agents → append vào `memory/agents/shared/MEMORY.md` (1-line index entry, chi tiết inline nếu <5 dòng, không thì tạo file riêng rồi link).",

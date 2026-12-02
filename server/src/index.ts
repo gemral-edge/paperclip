@@ -112,7 +112,12 @@ export async function startServer(): Promise<StartedServer> {
   if (!process.env.VITEST) {
     const diagReport = configureDiagnosticReport();
     logger.info(
-      { reportOnFatalError: diagReport.enabled, reportDirectory: diagReport.directory },
+      {
+        reportOnFatalError: diagReport.enabled,
+        reportDirectory: diagReport.directory,
+        nodeVersion: process.version,
+        uvVersion: process.versions.uv,
+      },
       "Node diagnostic report configured",
     );
   }

@@ -155,6 +155,22 @@ export function decideDetachedAntigravityReap(input: {
   return { action: "keep" };
 }
 
+export function shouldRetryOrphanedRun(input: {
+  tracksLocalChild: boolean;
+  processPid: number | null;
+  processLossRetryCount: number | null | undefined;
+  errorCode: string | null | undefined;
+}): boolean {
+  // GEM-3226: bỏ điều kiện bắt buộc `!!input.processPid` — khi server crash giữa lúc
+  // run đã chuyển `running` nhưng chưa kịp spawn/ghi pid (ca d80a9748 GEM-3160 02/12 12:24),
+  // tiến trình con CHƯA từng chạy (0 side-effect ra ngoài) nên chạy bù an toàn hơn cả ca có pid.
+  return (
+    input.tracksLocalChild &&
+    (input.processLossRetryCount ?? 0) < 1 &&
+    input.errorCode !== DETACHED_PROCESS_ERROR_CODE
+  );
+}
+
 export function isTransientDbInfraError(message: string): boolean {
   return /read-only transaction|SQLSTATE 25006|25006|Connection terminated|ECONNRESET|ETIMEDOUT|CONNECT_TIMEOUT|CONNECTION_ENDED|CONNECTION_CLOSED|EAI_AGAIN|EPIPE|connection timeout|too many clients|deadlock detected/i.test(
     message,
@@ -2840,11 +2856,12 @@ export function heartbeatService(db: Db) {
 
       // Không retry lượt đã từng `process_detached`: tiến trình sống qua restart rồi tự exit ⇒ có
       // thể đã làm xong việc ra ngoài (đăng bài...) mà server không thấy → chạy lại = đăng đôi.
-      let shouldRetry =
-        tracksLocalChild &&
-        !!run.processPid &&
-        (run.processLossRetryCount ?? 0) < 1 &&
-        run.errorCode !== DETACHED_PROCESS_ERROR_CODE;
+      let shouldRetry = shouldRetryOrphanedRun({
+        tracksLocalChild,
+        processPid: run.processPid,
+        processLossRetryCount: run.processLossRetryCount,
+        errorCode: run.errorCode,
+      });
 
       // errorCode có thể đã bị clearDetachedRunWarning dọn khi tiến trình báo hoạt động lại →
       // tra event lifecycle bền để biết run này từng detached (Codex R2).
