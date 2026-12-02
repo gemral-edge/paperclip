@@ -3,7 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import { execFile as execFileCallback } from "node:child_process";
 import { promisify } from "node:util";
-import { and, asc, desc, eq, gt, inArray, notInArray, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, gt, inArray, notInArray, sql, type SQL } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import type { BillingType, ExecutionWorkspace, ExecutionWorkspaceConfig } from "@paperclipai/shared";
 import {
@@ -411,6 +411,17 @@ const heartbeatRunSummaryColumns = {
   createdAt: heartbeatRuns.createdAt,
   updatedAt: heartbeatRuns.updatedAt,
 } as const;
+
+// Full run row minus the log blobs (stdout/stderr/result_json: ~37KB on a finished run, up to MBs on a
+// failed one). Same row type as select(), so lifecycle code reads it unchanged; those three are null.
+const heartbeatRunCoreColumns = {
+  // egress-ok: liệt kê cột để thay 3 cột nặng bằng null, không tải chúng về
+  ...getTableColumns(heartbeatRuns),
+  stdoutExcerpt: sql<string | null>`null`,
+  stderrExcerpt: sql<string | null>`null`,
+  resultJson: sql<Record<string, unknown> | null>`null`,
+};
+const LIVE_RUN_STATUSES = ["queued", "running"];
 
 function appendExcerpt(prev: string, chunk: string) {
   const combined = prev + chunk;
@@ -1191,9 +1202,19 @@ export function heartbeatService(db: Db) {
 
   async function getRun(runId: string) {
     return db
+      // egress-ok: vòng đời + trang chi tiết, vài lần mỗi lượt; chỗ hỏi lặp dùng getRunAccess/getLiveRun
       .select()
       .from(heartbeatRuns)
       .where(eq(heartbeatRuns.id, runId))
+      .then((rows) => rows[0] ?? null);
+  }
+
+  /** The run, only while queued/running — the issue page asks for this every few seconds. */
+  async function getLiveRun(runId: string) {
+    return db
+      .select(heartbeatRunCoreColumns)
+      .from(heartbeatRuns)
+      .where(and(eq(heartbeatRuns.id, runId), inArray(heartbeatRuns.status, LIVE_RUN_STATUSES)))
       .then((rows) => rows[0] ?? null);
   }
 
@@ -1204,6 +1225,7 @@ export function heartbeatService(db: Db) {
       .select({
         id: heartbeatRuns.id,
         companyId: heartbeatRuns.companyId,
+        agentId: heartbeatRuns.agentId,
         logStore: heartbeatRuns.logStore,
         logRef: heartbeatRuns.logRef,
         executionWorkspaceId: sql<string | null>`${heartbeatRuns.contextSnapshot} ->> 'executionWorkspaceId'`,
@@ -1254,7 +1276,7 @@ export function heartbeatService(db: Db) {
       conditions.push(sql`${heartbeatRuns.id} <> ${opts.excludeRunId}`);
     }
     return db
-      .select()
+      .select({ id: heartbeatRuns.id, usageJson: heartbeatRuns.usageJson })
       .from(heartbeatRuns)
       .where(and(...conditions))
       .orderBy(desc(heartbeatRuns.createdAt))
@@ -3169,7 +3191,7 @@ export function heartbeatService(db: Db) {
       if (availableSlots <= 0) return [];
 
       const allQueued = await db
-        .select()
+        .select(heartbeatRunCoreColumns)
         .from(heartbeatRuns)
         .where(and(eq(heartbeatRuns.agentId, agentId), eq(heartbeatRuns.status, "queued")))
         .orderBy(asc(heartbeatRuns.createdAt));
@@ -4651,7 +4673,7 @@ export function heartbeatService(db: Db) {
 
         let activeExecutionRun = issue.executionRunId
           ? await tx
-            .select()
+            .select(heartbeatRunCoreColumns)
             .from(heartbeatRuns)
             .where(eq(heartbeatRuns.id, issue.executionRunId))
             .then((rows) => rows[0] ?? null)
@@ -4675,7 +4697,7 @@ export function heartbeatService(db: Db) {
 
         if (!activeExecutionRun) {
           const legacyRun = await tx
-            .select()
+            .select(heartbeatRunCoreColumns)
             .from(heartbeatRuns)
             .where(
               and(
@@ -4906,7 +4928,7 @@ export function heartbeatService(db: Db) {
     }
 
     const activeRuns = await db
-      .select()
+      .select(heartbeatRunCoreColumns)
       .from(heartbeatRuns)
       .where(and(eq(heartbeatRuns.agentId, agentId), inArray(heartbeatRuns.status, ["queued", "running"])))
       .orderBy(desc(heartbeatRuns.createdAt));
@@ -5160,7 +5182,7 @@ export function heartbeatService(db: Db) {
 
   async function cancelActiveForAgentInternal(agentId: string, reason = "Cancelled due to agent pause") {
     const runs = await db
-      .select()
+      .select(heartbeatRunCoreColumns)
       .from(heartbeatRuns)
       .where(and(eq(heartbeatRuns.agentId, agentId), inArray(heartbeatRuns.status, ["queued", "running"])));
 
@@ -5254,6 +5276,7 @@ export function heartbeatService(db: Db) {
 
     getRun,
     getRunAccess,
+    getLiveRun,
 
     getRuntimeState: async (agentId: string) => {
       const state = await getRuntimeState(agentId);
@@ -5322,6 +5345,7 @@ export function heartbeatService(db: Db) {
 
     listEvents: (runId: string, afterSeq = 0, limit = 200) =>
       db
+        // egress-ok: đọc tăng dần theo seq, mỗi sự kiện chỉ tải 1 lần
         .select()
         .from(heartbeatRunEvents)
         .where(and(eq(heartbeatRunEvents.runId, runId), gt(heartbeatRunEvents.seq, afterSeq)))
@@ -5682,7 +5706,7 @@ export function heartbeatService(db: Db) {
 
     getActiveRunForAgent: async (agentId: string) => {
       const [run] = await db
-        .select()
+        .select(heartbeatRunCoreColumns)
         .from(heartbeatRuns)
         .where(
           and(

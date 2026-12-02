@@ -147,11 +147,11 @@ export function UnifiedInbox() {
     return { ...filters };
   }, [filters]);
 
-  // Fetch conversations — 3s refetch for near-realtime preview updates
+  // Fetch conversations — 5s refetch for near-realtime preview updates
   const { data, isLoading, refetch } = useQuery({
     queryKey: ["conversations", apiFilters],
     queryFn: () => channelsApi.listConversations({ ...apiFilters, limit: 100 }),
-    refetchInterval: 3_000,
+    refetchInterval: 5_000,
     refetchIntervalInBackground: true,
   });
 

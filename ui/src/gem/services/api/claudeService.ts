@@ -86,7 +86,7 @@ export interface ClaudeGenerateResult {
 const DEFAULT_MODEL = 'claude-sonnet-4-5-20250929';
 const DEFAULT_MAX_TOKENS = 8192;
 const DEFAULT_TEMPERATURE = 0.7;
-const POLL_INTERVAL_MS = 3000; // Polling fallback mỗi 3 giây
+const POLL_INTERVAL_MS = 5000; // Polling fallback mỗi 5 giây
 
 // Timeout theo job type (ms) — Claude CLI + knowledge files đọc lâu hơn Gemini
 const JOB_TIMEOUT_MS: Record<string, number> = {

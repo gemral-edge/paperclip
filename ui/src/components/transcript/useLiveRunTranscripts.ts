@@ -6,7 +6,8 @@ import { heartbeatsApi, type LiveRunForIssue } from "../../api/heartbeats";
 import { buildTranscript, getUIAdapter, type RunLogChunk, type TranscriptEntry } from "../../adapters";
 import { queryKeys } from "../../lib/queryKeys";
 
-const LOG_POLL_INTERVAL_MS = 2000;
+// Backup only: live log chunks arrive over the websocket below.
+const LOG_POLL_INTERVAL_MS = 5000;
 const LOG_READ_LIMIT_BYTES = 256_000;
 const FINISHED_RUN_FINAL_READS = 2;
 

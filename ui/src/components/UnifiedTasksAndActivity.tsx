@@ -418,12 +418,12 @@ export function UnifiedTasksAndActivity({
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [agentFilter, setAgentFilter] = useState<string>("all");
 
-  // Query live runs với polling 1.5s để đồng bộ trạng thái thực thi tức thời cực nhạy
+  // Query live runs với hỏi lại 5s; đổi trạng thái vẫn hiện ngay nhờ LiveUpdatesProvider (websocket) làm mới khoá này
   const { data: liveRuns } = useQuery({
     queryKey: [...queryKeys.liveRuns(companyId), "dashboard"],
     queryFn: () => heartbeatsApi.liveRunsForCompany(companyId, 16),
     enabled: !!companyId,
-    refetchInterval: 1500,
+    refetchInterval: 5000,
   });
 
   // A running run outranks a queued one for the same issue/agent (rows arrive newest-first,

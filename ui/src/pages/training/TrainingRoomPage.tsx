@@ -95,7 +95,7 @@ export function TrainingRoomPage() {
     queryKey: ["training", "turns", activeSessionId],
     queryFn: () => trainingApi.getTurns(activeSessionId!),
     enabled: !!activeSessionId,
-    refetchInterval: 3_000,
+    refetchInterval: 5_000,
   });
 
   const { data: persistedScores = [] } = useQuery({

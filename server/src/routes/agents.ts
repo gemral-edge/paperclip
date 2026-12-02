@@ -2383,6 +2383,7 @@ export function agentRoutes(db: Db) {
 
   router.get("/heartbeat-runs/:runId", async (req, res) => {
     const runId = req.params.runId as string;
+    // egress-ok: trang chi tiết 1 lượt, mở mới tải, cần log đầy đủ
     const run = await heartbeat.getRun(runId);
     if (!run) {
       res.status(404).json({ error: "Heartbeat run not found" });
@@ -2416,7 +2417,7 @@ export function agentRoutes(db: Db) {
   router.post("/heartbeat-runs/:runId/start-now", async (req, res) => {
     assertBoard(req);
     const runId = req.params.runId as string;
-    const existing = await heartbeat.getRun(runId);
+    const existing = await heartbeat.getRunAccess(runId);
     if (!existing) {
       res.status(404).json({ error: "Heartbeat run not found" });
       return;
@@ -2568,10 +2569,7 @@ export function agentRoutes(db: Db) {
     }
     assertCompanyAccess(req, issue.companyId);
 
-    let run = issue.executionRunId ? await heartbeat.getRun(issue.executionRunId) : null;
-    if (run && run.status !== "queued" && run.status !== "running") {
-      run = null;
-    }
+    let run = issue.executionRunId ? await heartbeat.getLiveRun(issue.executionRunId) : null;
 
     if (!run && issue.assigneeAgentId && issue.status === "in_progress") {
       const candidateRun = await heartbeat.getActiveRunForAgent(issue.assigneeAgentId);

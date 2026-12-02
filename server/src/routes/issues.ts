@@ -173,7 +173,7 @@ export function issueRoutes(db: Db, storage: StorageService) {
     assigneeAgentId: string | null;
     executionRunId?: string | null;
   }) {
-    let runToInterrupt = issue.executionRunId ? await heartbeat.getRun(issue.executionRunId) : null;
+    let runToInterrupt = issue.executionRunId ? await heartbeat.getLiveRun(issue.executionRunId) : null;
 
     if ((!runToInterrupt || runToInterrupt.status !== "running") && issue.assigneeAgentId) {
       const activeRun = await heartbeat.getActiveRunForAgent(issue.assigneeAgentId);

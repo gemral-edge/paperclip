@@ -5,7 +5,7 @@ import { issueRoutes } from "../routes/issues.js";
 import { errorHandler } from "../middleware/index.js";
 
 const mockIssueService = vi.hoisted(() => ({
-  getById: vi.fn(),
+  getByIdOrIdentifier: vi.fn(),
   update: vi.fn(),
   addComment: vi.fn(),
   findMentionedAgents: vi.fn(),
@@ -19,7 +19,7 @@ const mockAccessService = vi.hoisted(() => ({
 const mockHeartbeatService = vi.hoisted(() => ({
   wakeup: vi.fn(async () => undefined),
   reportRunActivity: vi.fn(async () => undefined),
-  getRun: vi.fn(async () => null),
+  getLiveRun: vi.fn(async () => null),
   getActiveRunForAgent: vi.fn(async () => null),
   cancelRun: vi.fn(async () => null),
 }));
@@ -95,7 +95,7 @@ describe("issue comment reopen routes", () => {
   });
 
   it("treats reopen=true as a no-op when the issue is already open", async () => {
-    mockIssueService.getById.mockResolvedValue(makeIssue("todo"));
+    mockIssueService.getByIdOrIdentifier.mockResolvedValue(makeIssue("todo"));
     mockIssueService.update.mockImplementation(async (_id: string, patch: Record<string, unknown>) => ({
       ...makeIssue("todo"),
       ...patch,
@@ -103,6 +103,7 @@ describe("issue comment reopen routes", () => {
 
     const res = await request(createApp())
       .patch("/api/issues/11111111-1111-4111-8111-111111111111")
+      .set("sec-fetch-site", "same-origin")
       .send({ comment: "hello", reopen: true, assigneeAgentId: "33333333-3333-4333-8333-333333333333" });
 
     expect(res.status).toBe(200);
@@ -119,7 +120,7 @@ describe("issue comment reopen routes", () => {
   });
 
   it("reopens closed issues via the PATCH comment path", async () => {
-    mockIssueService.getById.mockResolvedValue(makeIssue("done"));
+    mockIssueService.getByIdOrIdentifier.mockResolvedValue(makeIssue("done"));
     mockIssueService.update.mockImplementation(async (_id: string, patch: Record<string, unknown>) => ({
       ...makeIssue("done"),
       ...patch,
@@ -127,6 +128,7 @@ describe("issue comment reopen routes", () => {
 
     const res = await request(createApp())
       .patch("/api/issues/11111111-1111-4111-8111-111111111111")
+      .set("sec-fetch-site", "same-origin")
       .send({ comment: "hello", reopen: true, assigneeAgentId: "33333333-3333-4333-8333-333333333333" });
 
     expect(res.status).toBe(200);
@@ -152,12 +154,12 @@ describe("issue comment reopen routes", () => {
       ...makeIssue("todo"),
       executionRunId: "run-1",
     };
-    mockIssueService.getById.mockResolvedValue(issue);
+    mockIssueService.getByIdOrIdentifier.mockResolvedValue(issue);
     mockIssueService.update.mockImplementation(async (_id: string, patch: Record<string, unknown>) => ({
       ...issue,
       ...patch,
     }));
-    mockHeartbeatService.getRun.mockResolvedValue({
+    mockHeartbeatService.getLiveRun.mockResolvedValue({
       id: "run-1",
       companyId: "company-1",
       agentId: "22222222-2222-4222-8222-222222222222",
@@ -172,10 +174,11 @@ describe("issue comment reopen routes", () => {
 
     const res = await request(createApp())
       .patch("/api/issues/11111111-1111-4111-8111-111111111111")
+      .set("sec-fetch-site", "same-origin")
       .send({ comment: "hello", interrupt: true, assigneeAgentId: "33333333-3333-4333-8333-333333333333" });
 
     expect(res.status).toBe(200);
-    expect(mockHeartbeatService.getRun).toHaveBeenCalledWith("run-1");
+    expect(mockHeartbeatService.getLiveRun).toHaveBeenCalledWith("run-1");
     expect(mockHeartbeatService.cancelRun).toHaveBeenCalledWith("run-1");
     expect(mockLogActivity).toHaveBeenCalledWith(
       expect.anything(),

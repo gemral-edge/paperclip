@@ -45,3 +45,25 @@ describe("heartbeat run egress", () => {
     expect(hook).toMatch(/>= FINISHED_RUN_FINAL_READS\) return/);
   });
 });
+
+// 2026-12-02 follow-up: the ~40 older heavy reads found by audit_heavy_db_read.py.
+describe("heavy read debt stays paid", () => {
+  const heartbeat = read("../services/heartbeat.ts");
+
+  it("core projection nulls the three log blobs", () => {
+    const core = between(heartbeat, "const heartbeatRunCoreColumns = {", "};");
+    expect(core).toMatch(/stdoutExcerpt: sql/);
+    expect(core).toMatch(/stderrExcerpt: sql/);
+    expect(core).toMatch(/resultJson: sql/);
+  });
+
+  it("only getRun loads the full row", () => {
+    expect(heartbeat.match(/\.select\(\)\s*\.from\(heartbeatRuns\)/g) ?? []).toHaveLength(1);
+  });
+
+  it("issue pages ask for the live run only", () => {
+    expect(read("../routes/issues.ts")).not.toContain("heartbeat.getRun(");
+    const active = between(read("../routes/agents.ts"), 'router.get("/issues/:issueId/active-run"', "\n  });");
+    expect(active).toContain("heartbeat.getLiveRun(");
+  });
+});

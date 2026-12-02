@@ -269,7 +269,7 @@ export function ZaloPersonalChat() {
     queryKey: ["zalo-messages", channelName, threadId],
     queryFn: () => channelsApi.getMessages(channelName!, threadId, 100),
     enabled: !!channelName && !!threadId,
-    refetchInterval: 1000,
+    refetchInterval: 5000,
   });
 
   // ── Browser notification on new inbound message ───────────

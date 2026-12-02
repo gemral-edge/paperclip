@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { and, desc, eq, gte, inArray, lt, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gte, lt, ne, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import {
   agents,
@@ -668,12 +668,6 @@ export function agentService(db: Db) {
       }
       return chain;
     },
-
-    runningForAgent: (agentId: string) =>
-      db
-        .select()
-        .from(heartbeatRuns)
-        .where(and(eq(heartbeatRuns.agentId, agentId), inArray(heartbeatRuns.status, ["queued", "running"]))),
 
     resolveByReference: async (companyId: string, reference: string) => {
       const raw = reference.trim();
