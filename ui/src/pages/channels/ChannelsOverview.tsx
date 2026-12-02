@@ -13,6 +13,7 @@ import { channelsApi, type ChannelSession, type ChannelStats } from "@/api/chann
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { QueryErrorState } from "@/components/QueryErrorState";
 
 interface ChannelCardInfo {
   type: string;
@@ -70,6 +71,7 @@ function formatTime(ts: string | null) {
   if (!ts) return "";
   try {
     const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return "";
     const now = new Date();
     const diff = now.getTime() - d.getTime();
     if (diff < 60_000) return "vừa xong";
@@ -92,13 +94,23 @@ function channelBadge(channelName: string | null) {
 export function ChannelsOverview() {
   const navigate = useNavigate();
 
-  const { data: stats, isLoading: statsLoading } = useQuery({
+  const {
+    data: stats,
+    isLoading: statsLoading,
+    error: statsError,
+    refetch: refetchStats,
+  } = useQuery({
     queryKey: ["channels", "stats"],
     queryFn: channelsApi.getStats,
     refetchInterval: 15_000,
   });
 
-  const { data: sessions = [], isLoading: sessionsLoading } = useQuery({
+  const {
+    data: sessions = [],
+    isLoading: sessionsLoading,
+    error: sessionsError,
+    refetch: refetchSessions,
+  } = useQuery({
     queryKey: ["channels", "sessions", "recent"],
     queryFn: () => channelsApi.listSessions({ limit: 10 }),
     refetchInterval: 10_000,
@@ -124,6 +136,14 @@ export function ChannelsOverview() {
       </div>
 
       {/* Stats cards */}
+      {statsError && (
+        <QueryErrorState
+          compact
+          error={statsError}
+          fallbackMessage="Không thể tải thống kê kênh giao tiếp."
+          onRetry={() => refetchStats()}
+        />
+      )}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <StatCard
           label="Tin nhắn hôm nay"
@@ -158,15 +178,21 @@ export function ChannelsOverview() {
           {CHANNEL_TYPES.map((ct) => {
             const isConnected = connectedChannels.has(ct.type);
             const Icon = ct.icon;
+            const targetRoute = ct.type === "zalo_personal"
+              ? "../channels/zalo-personal"
+              : `../channels/settings/${ct.type}`;
             return (
               <div
                 key={ct.type}
-                className="border rounded-lg p-4 flex items-center gap-4 hover:bg-muted/30 transition-colors cursor-pointer"
-                onClick={() => {
-                  if (ct.type === "zalo_personal") {
-                    navigate("../channels/zalo-personal");
-                  } else {
-                    navigate(`../channels/settings/${ct.type}`);
+                role="button"
+                tabIndex={0}
+                aria-label={`${ct.label} — ${isConnected ? "Đã kết nối" : "Chưa kết nối"}`}
+                className="border rounded-lg p-4 flex items-center gap-4 hover:bg-muted/30 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() => navigate(targetRoute)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    navigate(targetRoute);
                   }
                 }}
               >
@@ -215,14 +241,22 @@ export function ChannelsOverview() {
           </div>
         )}
 
-        {!sessionsLoading && sessions.length === 0 && (
+        {!sessionsLoading && sessionsError && (
+          <QueryErrorState
+            error={sessionsError}
+            fallbackMessage="Không thể tải danh sách hội thoại gần đây."
+            onRetry={() => refetchSessions()}
+          />
+        )}
+
+        {!sessionsLoading && !sessionsError && sessions.length === 0 && (
           <div className="border border-dashed rounded-lg p-8 text-center">
             <MessageCircle className="h-8 w-8 mx-auto text-muted-foreground mb-2 opacity-50" />
             <p className="text-muted-foreground text-sm">Chưa có hội thoại nào</p>
           </div>
         )}
 
-        {!sessionsLoading && sessions.length > 0 && (
+        {!sessionsLoading && !sessionsError && sessions.length > 0 && (
           <div className="border rounded-lg divide-y">
             {sessions.map((s: ChannelSession) => {
               const badge = channelBadge(s.channel_name);
@@ -230,13 +264,20 @@ export function ChannelsOverview() {
                 s.history && s.history.length > 0
                   ? s.history[s.history.length - 1]?.content?.substring(0, 80)
                   : null;
+              const sessionRoute = `../channels/conversations/${encodeURIComponent(s.session_key)}`;
               return (
                 <div
                   key={s.session_key}
-                  className="flex items-center gap-3 p-3 hover:bg-muted/30 cursor-pointer transition-colors"
-                  onClick={() =>
-                    navigate(`../channels/conversations/${encodeURIComponent(s.session_key)}`)
-                  }
+                  role="button"
+                  tabIndex={0}
+                  className="flex items-center gap-3 p-3 hover:bg-muted/30 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  onClick={() => navigate(sessionRoute)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      navigate(sessionRoute);
+                    }
+                  }}
                 >
                   <div className="w-9 h-9 rounded-full bg-muted flex items-center justify-center shrink-0">
                     <User className="h-4 w-4 text-muted-foreground" />

@@ -1,7 +1,8 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Save, FileText, AlertCircle, CheckCircle, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { QueryErrorState } from "@/components/QueryErrorState";
 import { api } from "@/api/client";
 
 import { useConfirm } from "@/components/ConfirmDialog";
@@ -27,8 +28,18 @@ export function AgentFilesTab({ slug }: { slug: string }) {
   const [editContent, setEditContent] = useState("");
   const [isDirty, setIsDirty] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const { data, isLoading } = useQuery({
+  useEffect(() => {
+    return () => {
+      if (savedTimerRef.current) {
+        clearTimeout(savedTimerRef.current);
+      }
+    };
+  }, []);
+
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["agent-files", slug],
     queryFn: () => api.get<{ files: AgentFile[] }>(`/channels/agent-configs/${slug}/files`),
   });
@@ -42,8 +53,15 @@ export function AgentFilesTab({ slug }: { slug: string }) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["agent-files", slug] });
       setIsDirty(false);
+      setSaveError(null);
       setSaved(true);
-      setTimeout(() => setSaved(false), 2000);
+      if (savedTimerRef.current) {
+        clearTimeout(savedTimerRef.current);
+      }
+      savedTimerRef.current = setTimeout(() => setSaved(false), 2000);
+    },
+    onError: (err) => {
+      setSaveError(err instanceof Error ? err.message : "Không thể lưu tệp. Vui lòng thử lại.");
     },
   });
 
@@ -54,6 +72,7 @@ export function AgentFilesTab({ slug }: { slug: string }) {
     setEditContent(file?.content || "");
     setIsDirty(false);
     setSaved(false);
+    setSaveError(null);
   }
 
   // Sync editor content when file data loads or selected file changes
@@ -75,9 +94,19 @@ export function AgentFilesTab({ slug }: { slug: string }) {
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center py-12">
+      <div className="flex items-center justify-center py-12" role="status" aria-live="polite">
         <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
       </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <QueryErrorState
+        error={error}
+        fallbackMessage="Không thể tải danh sách tệp của agent."
+        onRetry={() => refetch()}
+      />
     );
   }
 
@@ -91,7 +120,9 @@ export function AgentFilesTab({ slug }: { slug: string }) {
         <div className="divide-y">
           {files.map((file) => (
             <button
+              type="button"
               key={file.name}
+              aria-current={selectedFile === file.name ? "true" : undefined}
               onClick={() => selectFile(file.name)}
               className={`w-full text-left px-3 py-2.5 text-sm transition-colors ${
                 selectedFile === file.name
@@ -105,7 +136,7 @@ export function AgentFilesTab({ slug }: { slug: string }) {
               </div>
               <div className="flex items-center gap-2 mt-0.5 ml-5.5">
                 {file.missing ? (
-                  <span className="text-[10px] text-orange-500">chưa tạo</span>
+                  <span className="text-[10px] text-orange-600 dark:text-orange-400">chưa tạo</span>
                 ) : (
                   <span className="text-[10px] text-muted-foreground">
                     ~{estimateTokens(file.content)} tokens
@@ -125,7 +156,7 @@ export function AgentFilesTab({ slug }: { slug: string }) {
             <div className="text-sm font-medium flex items-center gap-2">
               <FileText className="h-4 w-4" />
               {selectedFile}
-              {isDirty && <span className="text-xs text-orange-500">(chưa lưu)</span>}
+              {isDirty && <span className="text-xs text-orange-600 dark:text-orange-400">(chưa lưu)</span>}
             </div>
             <p className="text-[10px] text-muted-foreground mt-0.5">
               {FILE_DESCRIPTIONS[selectedFile] || "Tệp cấu hình agent"}
@@ -133,11 +164,12 @@ export function AgentFilesTab({ slug }: { slug: string }) {
           </div>
           <div className="flex items-center gap-2">
             {saved && (
-              <span className="text-xs text-green-600 flex items-center gap-1">
+              <span role="status" aria-live="polite" className="text-xs text-green-600 dark:text-emerald-400 flex items-center gap-1">
                 <CheckCircle className="h-3 w-3" /> Đã lưu
               </span>
             )}
             <Button
+              type="button"
               size="sm"
               onClick={() => saveMut.mutate()}
               disabled={!isDirty || saveMut.isPending}
@@ -152,8 +184,16 @@ export function AgentFilesTab({ slug }: { slug: string }) {
           </div>
         </div>
 
+        {saveError && (
+          <div role="alert" className="flex items-center gap-2 px-4 py-2 text-xs text-destructive bg-destructive/5 border-b">
+            <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>{saveError}</span>
+          </div>
+        )}
+
         {/* Editor */}
         <textarea
+          aria-label={`Nội dung ${selectedFile}`}
           className="flex-1 p-4 font-mono text-sm bg-background resize-none focus:outline-none"
           value={editContent}
           onChange={(e) => {
@@ -167,7 +207,7 @@ export function AgentFilesTab({ slug }: { slug: string }) {
         {/* Footer */}
         <div className="flex items-center justify-between px-4 py-1.5 border-t bg-muted/10 text-[10px] text-muted-foreground">
           <span>{editContent.length} ký tự · ~{estimateTokens(editContent)} tokens</span>
-          {currentFile?.updatedAt && (
+          {currentFile?.updatedAt && !Number.isNaN(new Date(currentFile.updatedAt).getTime()) && (
             <span>Cập nhật: {new Date(currentFile.updatedAt).toLocaleString("vi-VN")}</span>
           )}
         </div>
