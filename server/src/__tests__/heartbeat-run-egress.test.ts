@@ -59,6 +59,7 @@ describe("heavy read debt stays paid", () => {
 
   it("only getRun loads the full row", () => {
     expect(heartbeat.match(/\.select\(\)\s*\.from\(heartbeatRuns\)/g) ?? []).toHaveLength(1);
+    expect(heartbeat.match(/:\s*heartbeatRuns(?![.\w])/g) ?? []).toHaveLength(0);
   });
 
   it("issue pages ask for the live run only", () => {

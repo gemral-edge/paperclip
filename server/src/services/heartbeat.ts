@@ -2619,7 +2619,7 @@ export function heartbeatService(db: Db) {
     const activeRuns = await boundedPoll(db, (tx) =>
       tx
         .select({
-          run: heartbeatRuns,
+          run: heartbeatRunCoreColumns,
           adapterType: agents.adapterType,
         })
         .from(heartbeatRuns)
@@ -2689,6 +2689,7 @@ export function heartbeatService(db: Db) {
             if (decision.action !== "keep") {
               killProcessTree(run.processPid, "SIGTERM");
               if (decision.action === "reap_succeeded") {
+                const existingRun = await getRun(run.id);
                 const reapedRun = await setRunStatus(
                   run.id,
                   "succeeded",
@@ -2698,7 +2699,7 @@ export function heartbeatService(db: Db) {
                     exitCode: 0,
                     finishedAt: now,
                     resultJson: {
-                      ...parseObject(run.resultJson),
+                      ...parseObject(existingRun?.resultJson),
                       summary: decision.reply,
                       detachedReapedAfterAnswer: true,
                     },
