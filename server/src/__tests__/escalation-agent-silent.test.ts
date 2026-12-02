@@ -84,7 +84,7 @@ describe("handleEscalation noPause (agent_silent alert)", () => {
     expect(sentText).toContain("Bot KHÔNG bị tắt (test)");
   });
 
-  it("Telegram 400 'can't parse entities' (URL có _) → gửi lại text thuần, KHÔNG mất cảnh báo", async () => {
+  it("Telegram 400 'can't parse entities' (chữ khách có _) → gửi lại text thuần, KHÔNG mất cảnh báo", async () => {
     const bodies: any[] = [];
     globalThis.fetch = vi.fn(async (_url: any, init: any) => {
       const b = JSON.parse(init.body);
@@ -96,12 +96,12 @@ describe("handleEscalation noPause (agent_silent alert)", () => {
     await handleEscalation({
       ...baseCtx,
       noPause: true,
-      triggerMessage: "[Hình ảnh khách gửi: https://x.co/a_b_c.jpg",
+      triggerMessage: "Mã đơn của em là a_b_c",
     });
     expect(bodies.length).toBe(2);
     expect(bodies[0].parse_mode).toBe("Markdown");
     expect(bodies[1].parse_mode).toBeUndefined();
-    expect(bodies[1].text).toContain("a_b_c.jpg");
+    expect(bodies[1].text).toContain("a_b_c");
   });
 
   it("closureIntent: tạo ticket status='resolved', không pause, và BỎ QUA Telegram ping (GEM-1572)", async () => {
