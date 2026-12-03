@@ -28,6 +28,8 @@ import {
   runChildProcess,
   runningProcesses,
   terminateProcessTree,
+  loadAgentMorningNote,
+  formatMorningNoteMemoryBlock,
 } from "@paperclipai/adapter-utils/server-utils";
 import { DEFAULT_ANTIGRAVITY_MODEL, resolveAntigravityModel } from "../index.js";
 import {
@@ -818,6 +820,14 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   let memoryPrefix = "";
   let memoryFilesLoaded: string[] = [];
   const cwdRoot = asString(config.cwd, "").trim();
+  const morningNoteRoot = cwdRoot || cwd;
+  const agentMorningNote = morningNoteRoot
+    ? await loadAgentMorningNote({
+        cwd: morningNoteRoot,
+        instructionsFilePath,
+        fallbackSlug: agentSlug,
+      })
+    : null;
   if (cwdRoot) {
     const encodedCwd = cwdRoot.replace(/[:/\\\s]/g, "-").replace(/^-+/, "");
     const userHome = process.env.USERPROFILE || process.env.HOME || os.homedir();
@@ -832,6 +842,10 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       { p: path.join(cwdRoot, "memory", "active-tasks.json"), label: "ACTIVE TASKS (in-flight)", cap: 16384 },
     ];
     const blocks: string[] = [];
+    if (agentMorningNote) {
+      blocks.push(formatMorningNoteMemoryBlock(agentMorningNote));
+      memoryFilesLoaded.push(`${agentMorningNote.filePath}#morning-note`);
+    }
     for (const f of memFiles) {
       try {
         const raw = await fs.readFile(f.p, "utf8");

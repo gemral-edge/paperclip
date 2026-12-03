@@ -103,6 +103,19 @@ const PAPERCLIP_SKILL_ROOT_RELATIVE_CANDIDATES = [
   "../../../../../skills",
 ];
 
+export type {
+  AgentMorningNote,
+} from "./morning-note.js";
+export {
+  MAX_MORNING_NOTE_BYTES,
+  resolveAgentSlugFromInstructions,
+  sanitizeForJsonbPrompt,
+  truncateUtf8Safe,
+  extractMorningNoteBlock,
+  loadAgentMorningNote,
+  formatMorningNoteMemoryBlock,
+  formatMorningNotePromptSection,
+} from "./morning-note.js";
 export interface PaperclipSkillEntry {
   key: string;
   runtimeName: string;

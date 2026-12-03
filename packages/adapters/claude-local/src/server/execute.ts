@@ -25,6 +25,8 @@ import {
   runChildProcess,
   synthesizeSpawnIdentity,
   writeSpawnContextManifest,
+  loadAgentMorningNote,
+  formatMorningNotePromptSection,
 } from "@paperclipai/adapter-utils/server-utils";
 import {
   parseClaudeStreamJson,
@@ -576,7 +578,21 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     ].join("\n");
   })();
 
+  const fallbackSlug = asString((agent as unknown as Record<string, unknown>).slug, "").trim() || null;
+  const agentMorningNote = await loadAgentMorningNote({
+    cwd,
+    instructionsFilePath,
+    fallbackSlug,
+  });
+  const morningNoteSection = agentMorningNote ? formatMorningNotePromptSection(agentMorningNote) : "";
+  if (agentMorningNote) {
+    commandNotes.push(
+      `Auto-injected agent morning note (~${morningNoteSection.length} chars from ${agentMorningNote.filePath})`,
+    );
+  }
+
   const prompt = joinPromptSections([
+    morningNoteSection,
     renderedBootstrapPrompt,
     sessionHandoffNote,
     wakeFocusNotice,
