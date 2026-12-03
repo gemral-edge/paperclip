@@ -2,6 +2,7 @@
 // Full pipeline: dedupe → policy → quota → debounce → mention gate → agent → reply
 
 import { bus } from './bus.js';
+import { dbEvents } from './db-events.js';
 import { deduplicator } from './dedupe.js';
 import { debouncer } from './debounce.js';
 import * as policy from './policy.js';
@@ -221,37 +222,23 @@ export async function markPendingSkippedBeforeUnpause(sessionKey: string): Promi
   }
 }
 
-// Unpause realtime bridge (2026-07-16, đổi hành vi 2026-08-10). Listens for channel_sessions UPDATE
-// where bot_unpaused_at advances (owner bật bot qua edge/mobile toggle — không gọi consumer trực tiếp
-// được) → DỌN backlog paused-window (KHÔNG re-drain replay như bản cũ). Guards: (a) singleton;
-// (b) chỉ act trên bot_unpaused_at MỚI/session (dedupe) AND không đang paused → UPDATE cosmetic
-// (typing_until/last_source) không kích. NEW row đủ dưới default replica identity.
-let sessionUnpauseChannel: ReturnType<typeof supabase.channel> | null = null;
+// Cầu nối bật lại bot (2026-07-16, đổi hành vi 2026-08-10): owner bật bot qua edge/mobile thì không gọi
+// consumer trực tiếp được → trigger DB trg_paperclip_session_unpaused báo sang (chỉ khi bot_unpaused_at đổi
+// VÀ không đang paused, nên UPDATE cosmetic typing_until/last_source không kích) → DỌN backlog paused-window
+// (KHÔNG re-drain replay như bản cũ). lastUnpauseHandled chặn xử lý 2 lần cùng một mốc.
+let offSessionUnpaused: (() => void) | null = null;
+let offCatchUp: (() => void) | null = null;
 const lastUnpauseHandled = new Map<string, string>();
 function subscribeSessionUnpause(): void {
-  if (sessionUnpauseChannel) return;
-  sessionUnpauseChannel = supabase
-    .channel('cskh-session-unpause')
-    .on(
-      'postgres_changes',
-      { event: 'UPDATE', schema: 'public', table: 'channel_sessions' },
-      (payload: { new?: Record<string, any> }) => {
-        try {
-          const row = payload.new || {};
-          const sessionKey = row.session_key as string | undefined;
-          const upa = row.bot_unpaused_at as string | null | undefined;
-          const paused = !!(row.metadata && (row.metadata as any).bot_paused);
-          if (!sessionKey || !upa || paused) return;
-          if (lastUnpauseHandled.get(sessionKey) === upa) return; // already handled this unpause
-          lastUnpauseHandled.set(sessionKey, upa);
-          if (lastUnpauseHandled.size > 5000) lastUnpauseHandled.clear(); // bound memory
-          console.log(`[Consumer] channel_sessions unpause ${sessionKey} @ ${upa} — dọn backlog (no replay)`);
-          void markPendingSkippedBeforeUnpause(sessionKey);
-        } catch { /* best-effort */ }
-      },
-    )
-    .subscribe();
-  console.log('[Consumer] Subscribed to channel_sessions unpause (re-drain bridge)');
+  if (offSessionUnpaused) return;
+  offSessionUnpaused = dbEvents.on('session_unpaused', ({ session_key: sessionKey, bot_unpaused_at: upa }) => {
+    if (!sessionKey || !upa) return;
+    if (lastUnpauseHandled.get(sessionKey) === upa) return; // already handled this unpause
+    lastUnpauseHandled.set(sessionKey, upa);
+    if (lastUnpauseHandled.size > 5000) lastUnpauseHandled.clear(); // bound memory
+    console.log(`[Consumer] channel_sessions unpause ${sessionKey} @ ${upa} — dọn backlog (no replay)`);
+    void markPendingSkippedBeforeUnpause(sessionKey);
+  });
 }
 
 /**
@@ -278,12 +265,14 @@ export function startConsumer(): void {
     });
   });
 
-  // Also listen for realtime messages (from other server instances)
-  bus.on('realtime:resubscribed', () => {
-    rescheduleUnansweredPending('Realtime resubscribed').catch((err: any) =>
-      console.error('[Consumer] Resubscribe reschedule failed:', err?.message || err));
-  });
+  // Kênh sự kiện DB đứt thì tin cskh ghi vào DB không báo sang được → quét lại: khi đang đứt chỉ quét
+  // tin cskh trong 1 giờ gần nhất, khi nối lại thì quét toàn bộ tin còn chờ.
+  offCatchUp ??= dbEvents.onCatchUp((reason) => reason === 'reconnected'
+    ? rescheduleUnansweredPending('Realtime resubscribed')
+    : rescheduleUnansweredPending('Realtime gap', true));
+  dbEvents.start();
 
+  // Also listen for realtime messages (from other server instances)
   bus.on('inbound:realtime', (msg: InboundMessage, pendingId: string) => {
     processMessage(msg, pendingId).catch(err => {
       console.error('[Consumer] Unhandled error in realtime processMessage:', err);
@@ -360,25 +349,32 @@ export function startConsumer(): void {
       }
     } catch (err: any) {
       console.error('[Consumer] Startup reschedule failed:', err.message);
+      dbEvents.markMissed();
     }
   }, 10_000);
 }
 
 /**
  * Reschedule every still-pending customer inbound (one quiet-window per thread).
- * Runs on startup AND every time the Realtime channel re-SUBSCRIBEs: rows inserted
+ * Runs on startup AND every time the DB-events channel re-SUBSCRIBEs: rows inserted
  * while the channel was CLOSED never emit an INSERT event, so without this they sat
  * 'pending' until the next process restart (09/10: widget msg stuck after CLOSED→SUBSCRIBED).
  * The atomic claim in runSessionBatch dedupes against concurrent realtime schedules.
+ *
+ * recentEdgeOnly (chạy lặp mỗi phút khi kênh đang đứt): chỉ tin cskh* trong 1 giờ gần nhất, và bỏ phiên
+ * đang đợi khách gõ xong hoặc đang soạn trả lời, để lượt quét không cắt ngang chúng.
  */
-async function rescheduleUnansweredPending(reason: string): Promise<void> {
-  const { data: pend } = await supabase
+async function rescheduleUnansweredPending(reason: string, recentEdgeOnly = false): Promise<void> {
+  let q = supabase
     .from('channel_pending_messages')
     .select('channel_name, thread_id, from_uid, sender_name, peer_kind, metadata, created_at')
     .eq('status', 'pending')
-    .is('handled_by', null)
-    .order('created_at', { ascending: true })
-    .limit(500);
+    .is('handled_by', null);
+  if (recentEdgeOnly) {
+    q = q.like('channel_name', 'cskh%').gte('created_at', new Date(Date.now() - 60 * 60 * 1000).toISOString());
+  }
+  const { data: pend, error } = await q.order('created_at', { ascending: true }).limit(500);
+  if (error) throw new Error(`quét tin chờ hỏng: ${error.message}`);
 
   if (pend && pend.length > 0) {
     // One quiet-window per (channel, thread) — dedupe groups.
@@ -397,6 +393,7 @@ async function rescheduleUnansweredPending(reason: string): Promise<void> {
       const sessionKey = isGroup ? `${ch}:${tid}:group` : `${ch}:${tid}:${row.from_uid}`;
       if (seen.has(sessionKey)) continue;
       seen.add(sessionKey);
+      if (recentEdgeOnly && (quietTimers.has(sessionKey) || sessionRun.has(sessionKey))) continue;
       const cfg = await getChannelConfig(ch);
       if (!cfg || !cfg.enabled) continue;
       scheduleQuietWindow(sessionKey, {
@@ -1403,7 +1400,10 @@ export function clearConfigCache(channelName?: string): void {
 export function stopConsumer(): void {
   bus.removeAllListeners('inbound');
   bus.removeAllListeners('inbound:realtime');
-  bus.removeAllListeners('realtime:resubscribed');
+  offCatchUp?.();
+  offCatchUp = null;
+  offSessionUnpaused?.();
+  offSessionUnpaused = null;
   debouncer.flushAll();
   console.log('[Consumer] Stopped');
 }

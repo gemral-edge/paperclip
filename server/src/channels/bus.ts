@@ -3,11 +3,11 @@
 
 import { EventEmitter } from 'node:events';
 import { supabase } from './zalo-personal/supabase.js';
+import { dbEvents } from './db-events.js';
 import type { InboundMessage, OutboundMessage, PeerKind } from './types.js';
 
 class MessageBus extends EventEmitter {
-  private realtimeChannel: ReturnType<typeof supabase.channel> | null = null;
-  private realtimeEverSubscribed = false;
+  private offPendingMessage: (() => void) | null = null;
 
   constructor() {
     super();
@@ -74,81 +74,61 @@ class MessageBus extends EventEmitter {
   }
 
   /**
-   * Subscribe to Supabase Realtime for new pending messages.
-   * Useful when multiple server instances need to coordinate.
+   * Bridge tin khách do edge function ghi thẳng vào DB (kênh cskh*) → 'inbound:realtime'.
+   *
+   * Kênh IN-PROCESS (zalo/facebook/facebook-web/youtube) đã tự emit('inbound') ngay khi nhận tin → nếu
+   * phát lại lần nữa thì consumer xử lý CÙNG tin 2 LẦN → bản thứ 2 bị deduplicator coi 'duplicate' →
+   * markHandled('skipped') đè lên chính row đang chờ reply → bot không trả lời (BUG Zalo 2026-07-18).
+   * → CHỈ kênh edge-ingested: điều kiện `channel_name LIKE 'cskh%'` nằm ở trigger DB
+   * trg_paperclip_pending_message. Kênh edge-ingested MỚI (ngoài cskh) → sửa trigger đó.
    */
   subscribeRealtime(): void {
-    if (this.realtimeChannel) return;
-
-    this.realtimeChannel = supabase
-      .channel('channel-pending-inserts')
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'channel_pending_messages',
-          filter: 'status=eq.pending',
-        },
-        (payload) => {
-          const row = payload.new as Record<string, any>;
-          // Realtime re-emit tồn tại để cover kênh EDGE-INGESTED (cskh-*: tin insert từ
-          // Supabase edge fn, KHÔNG có in-process bus.emit trong paperclip server). Kênh
-          // IN-PROCESS (zalo/facebook/facebook-web/youtube) đã tự emit('inbound') ngay khi
-          // nhận tin → nếu realtime CŨNG emit thì consumer xử lý CÙNG tin 2 LẦN → bản thứ 2
-          // bị deduplicator coi 'duplicate' → markHandled('skipped') đè lên chính row đang
-          // chờ reply → runSessionBatch drain WHERE status='pending' miss → bot không trả
-          // lời (BUG Zalo Gem & Yinyang 2026-07-18, plan 2026-07-18-ZALO-GEM-INBOUND-...).
-          // → CHỈ re-emit cho kênh edge-ingested (prefix cskh). gem-master insert
-          // status='handled' nên realtime filter status=eq.pending không đụng nó. Kênh
-          // edge-ingested MỚI (ngoài cskh) → thêm prefix vào guard này.
-          const chName = String(row.channel_name || '');
-          if (!chName.startsWith('cskh')) return;
-          const msg: InboundMessage = {
-            id: row.message_id || row.id,
-            channel: row.channel_name,
-            channelType: 'zalo_personal', // Will be resolved by consumer
-            chatId: row.thread_id,
-            senderId: row.from_uid,
-            senderName: row.sender_name || row.from_uid,
-            content: row.body || '',
-            contentType: (row.content_type || 'text') as InboundMessage['contentType'],
-            // Map cột media (text[] URL) → MediaFile[] để router attach _media cho agy vision
-            // (khách gửi ảnh → agy view_file). Trước đây bị drop → agy không "thấy" ảnh.
-            media: Array.isArray(row.media) && row.media.length > 0
-              ? row.media.map((u: string) => ({
-                  url: u,
-                  mimeType: /\.png(\?|$)/i.test(u) ? 'image/png' : /\.webp(\?|$)/i.test(u) ? 'image/webp' : 'image/jpeg',
-                }))
-              : undefined,
-            peerKind: (row.peer_kind || 'direct') as PeerKind,
-            metadata: row.metadata || {},
-            timestamp: new Date(row.ts || row.created_at),
-            dedupeKey: row.dedupe_key,
-          };
-          this.emit('inbound:realtime', msg, row.id);
-        }
-      )
-      .subscribe((status) => {
-        if (status === 'SUBSCRIBED') {
-          console.log('[Bus] Realtime subscription active for channel_pending_messages');
-          // Re-SUBSCRIBE after CLOSED/CHANNEL_ERROR: INSERTs during the gap were never
-          // delivered → consumer rescans pending rows (first SUBSCRIBE is covered by startup scan).
-          if (this.realtimeEverSubscribed) this.emit('realtime:resubscribed');
-          this.realtimeEverSubscribed = true;
-        }
-      });
+    if (this.offPendingMessage) return;
+    this.offPendingMessage = dbEvents.on('pending_message', ({ id }) => { void this.emitPendingById(id); });
+    dbEvents.start();
   }
 
-  /**
-   * Unsubscribe from Supabase Realtime.
-   */
-  async unsubscribeRealtime(): Promise<void> {
-    if (this.realtimeChannel) {
-      await supabase.removeChannel(this.realtimeChannel);
-      this.realtimeChannel = null;
-      console.log('[Bus] Realtime subscription removed');
+  /** Sự kiện DB chỉ mang id (không đưa nội dung khách qua Realtime) → đọc dòng rồi phát cho consumer. */
+  private async emitPendingById(id: string): Promise<void> {
+    const { data: row, error } = await supabase
+      .from('channel_pending_messages')
+      .select('id, message_id, channel_name, thread_id, from_uid, sender_name, body, content_type, media, peer_kind, metadata, ts, created_at, dedupe_key, status')
+      .eq('id', id)
+      .maybeSingle();
+    if (error) {
+      console.error(`[Bus] Không đọc được tin chờ ${id} (sẽ quét lại):`, error.message);
+      dbEvents.markMissed();
+      return;
     }
+    if (!row || row.status !== 'pending') return;
+    const msg: InboundMessage = {
+      id: row.message_id || row.id,
+      channel: row.channel_name,
+      channelType: 'zalo_personal', // Will be resolved by consumer
+      chatId: row.thread_id,
+      senderId: row.from_uid,
+      senderName: row.sender_name || row.from_uid,
+      content: row.body || '',
+      contentType: (row.content_type || 'text') as InboundMessage['contentType'],
+      // Map cột media (text[] URL) → MediaFile[] để router attach _media cho agy vision
+      // (khách gửi ảnh → agy view_file). Trước đây bị drop → agy không "thấy" ảnh.
+      media: Array.isArray(row.media) && row.media.length > 0
+        ? row.media.map((u: string) => ({
+            url: u,
+            mimeType: /\.png(\?|$)/i.test(u) ? 'image/png' : /\.webp(\?|$)/i.test(u) ? 'image/webp' : 'image/jpeg',
+          }))
+        : undefined,
+      peerKind: (row.peer_kind || 'direct') as PeerKind,
+      metadata: row.metadata || {},
+      timestamp: new Date(row.ts || row.created_at),
+      dedupeKey: row.dedupe_key,
+    };
+    this.emit('inbound:realtime', msg, row.id);
+  }
+
+  unsubscribeRealtime(): void {
+    this.offPendingMessage?.();
+    this.offPendingMessage = null;
   }
 
   /**

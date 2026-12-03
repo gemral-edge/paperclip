@@ -4,7 +4,7 @@
 
 import { Router } from 'express';
 import { supabase } from './zalo-personal/supabase.js';
-import { createClient } from '@supabase/supabase-js';
+import { dbEvents } from './db-events.js';
 import { spawn } from 'child_process';
 import path from 'path';
 import fs from 'fs';
@@ -49,24 +49,6 @@ function sanitizeEmailHtml(rawHtml: string): { clean: string; removed: number } 
   return { clean, removed: Math.max(0, before - clean.length) };
 }
 
-// Dedicated Realtime client — service_role key + realtime config.
-// LAZY init: đọc key từ env lúc dùng lần đầu (sau khi dotenv nạp) + KHÔNG fallback hardcode.
-const REALTIME_URL = 'https://pgfkbcnzqozzkohwbgbk.supabase.co';
-let _realtimeClient: ReturnType<typeof createClient> | null = null;
-function getRealtimeClient(): ReturnType<typeof createClient> {
-  if (!_realtimeClient) {
-    const key = process.env.GEMRAL_SUPABASE_SERVICE_KEY;
-    if (!key) {
-      throw new Error('[ops-routes] GEMRAL_SUPABASE_SERVICE_KEY chưa set — bắt buộc cho realtime client (service_role).');
-    }
-    _realtimeClient = createClient(REALTIME_URL, key, {
-      realtime: { params: { eventsPerSecond: 5 } },
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
-  }
-  return _realtimeClient;
-}
-
 const router = Router();
 
 // ═══ PATHS ═══
@@ -78,7 +60,7 @@ const CC_CWD = 'D:/Claude Projects/App Content Jennie/gem-content-center';
 
 // ═══════════════════════════════════════════════════════
 // PUBLISH QUEUE REALTIME LISTENER (hybrid with 5m polling)
-// Subscribes to cc_publish_queue INSERT → call BE endpoint instantly
+// cc_publish_queue INSERT → trigger DB trg_paperclip_publish_queue → call BE endpoint instantly
 // Gives <1s latency; polling cron (Gemral_PublishQueue 5m) is safety net.
 // ═══════════════════════════════════════════════════════
 
@@ -95,7 +77,6 @@ const CC_CWD = 'D:/Claude Projects/App Content Jennie/gem-content-center';
 //    matches because each loop iteration creates a fresh id.
 const REALTIME_DEBOUNCE_MS = 10_000; // one dispatch per script per 10s
 const recentScripts = new Map<string, number>();
-let realtimeSub: any = null;
 
 function isScriptRecentlyDispatched(sid: string): boolean {
   const last = recentScripts.get(sid);
@@ -142,31 +123,11 @@ async function handlePublishInsert(row: any) {
   }
 }
 
-function startPublishRealtime() {
-  if (realtimeSub) return;
-  try {
-    realtimeSub = getRealtimeClient()
-      .channel('publish-queue-inserts')
-      .on('postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'cc_publish_queue' },
-        (payload: any) => handlePublishInsert(payload.new))
-      .subscribe((status: string, err?: Error) => {
-        console.log(`[PublishRealtime] channel status: ${status}${err ? ' err=' + err.message : ''}`);
-        if (status === 'CLOSED' || status === 'CHANNEL_ERROR') {
-          realtimeSub = null;
-          setTimeout(startPublishRealtime, 10000); // retry after 10s
-        }
-      });
-    console.log('[PublishRealtime] Subscribing to cc_publish_queue INSERT events (Realtime)');
-  } catch (err: any) {
-    console.error('[PublishRealtime] failed to subscribe:', err.message);
-    realtimeSub = null;
-    setTimeout(startPublishRealtime, 10000);
-  }
-}
-
-// Kick off subscription on module load (after express router init below)
-setTimeout(startPublishRealtime, 2000);
+// Đợi dotenv nạp khoá + router đăng ký xong rồi mới nối.
+setTimeout(() => {
+  dbEvents.on('publish_queue', (row) => { void handlePublishInsert(row); });
+  dbEvents.start();
+}, 2000);
 
 // ═══════════════════════════════════════════════════════
 // CONTENT PIPELINE — REAL DATA, NO HARDCODE
