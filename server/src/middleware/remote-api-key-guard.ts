@@ -59,7 +59,7 @@ export function isRemoteRequest(req: IncomingMessage): boolean {
   return Boolean(host) && host !== "localhost" && host !== "127.0.0.1" && host !== "::1" && host !== "[::1]";
 }
 
-function isExempt(path: string): boolean {
+export function isExemptRemotePath(path: string): boolean {
   return EXEMPT_PATHS.has(path.length > 1 ? path.replace(/\/+$/, "") : path);
 }
 
@@ -96,7 +96,7 @@ export function isUnauthorizedRemoteUpgrade(req: IncomingMessage, apiKey: string
 export function remoteApiKeyGuard(apiKey: string): RequestHandler {
   return (req, res, next) => {
     if (!isRemoteRequest(req)) return next(); // local UI / tooling — trusted
-    if (isExempt(req.path)) return next(); // self-authenticating webhooks + health
+    if (isExemptRemotePath(req.path)) return next(); // self-authenticating webhooks + health
     if (sameSecret(extractApiKey(req), apiKey)) {
       // Only the dashboard sends this header; server-to-server callers use Bearer and need no cookie.
       if (req.header("x-paperclip-api-key") && !hasRemoteReadCookie(req, apiKey)) {

@@ -2,12 +2,14 @@ import path from "node:path";
 import fs from "node:fs";
 import pino from "pino";
 import { pinoHttp } from "pino-http";
+import type { IncomingMessage } from "node:http";
 import { readConfigFile } from "../config-file.js";
 import {
   resolveDefaultLogsDir,
   resolveHomeAwarePath,
   resolvePaperclipHomeDir,
 } from "../home-paths.js";
+import { isExemptRemotePath, isRemoteRequest } from "./remote-api-key-guard.js";
 
 function resolveServerLogDir(): string {
   const envOverride = process.env.PAPERCLIP_LOG_DIR?.trim();
@@ -191,9 +193,32 @@ function shortUrl(url: string): string {
     .replace(/\?.*$/, (q) => q.length > 40 ? q.substring(0, 40) + '…' : q);
 }
 
+/** The debug log keeps request headers: callers' keys must not end up on disk (GEM-3257). */
+export const LOG_REDACT = {
+  paths: [
+    "req.headers.authorization",
+    "req.headers.cookie",
+    'req.headers["x-paperclip-api-key"]',
+    'res.headers["set-cookie"]',
+  ],
+  censor: "[redacted]",
+};
+
+/**
+ * Local GETs are skipped (polling, cache hits). Remote API GETs are kept: through the public tunnel a GET is how data
+ * leaves, and without them nobody can tell who read what (GEM-3257). Health and webhook handshakes stay out, the
+ * handshake and OAuth callbacks carry one-time secrets in the query.
+ */
+export function skipRequestLog(req: IncomingMessage): boolean {
+  if (req.method !== "GET") return false;
+  const pathname = (req.url ?? "").split("?")[0];
+  return !(isRemoteRequest(req) && /^\/api\//i.test(pathname) && !isExemptRemotePath(pathname.slice(4)));
+}
+
 export const logger = pino(
   {
     level: "debug",
+    redact: LOG_REDACT,
   },
   pino.transport({
     targets: buildPinoTransportTargets(),
@@ -203,10 +228,7 @@ export const logger = pino(
 export const httpLogger = pinoHttp({
   logger,
   autoLogging: {
-    ignore(req) {
-      // Skip GET requests — too noisy (polling, cache hits)
-      return req.method === "GET";
-    },
+    ignore: skipRequestLog,
   },
   customLogLevel(_req, res, err) {
     if (err || res.statusCode >= 500) return "error";
