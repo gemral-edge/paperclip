@@ -734,6 +734,39 @@ describeEmbeddedPostgres("heartbeat fleet throttle (company-wide)", () => {
     expect(running.map((r) => r.id)).toEqual([criticalRunId]);
   }, 60_000);
 
+  it("GEM-3281: an assignment run is cancelled when its issue was reassigned; a mention run is kept", async () => {
+    setFleetEnv({ PAPERCLIP_FLEET_MAX_RUNNING: "5", PAPERCLIP_FLEET_STARTS_PER_10MIN: "0" });
+    const companyId = await seedCompany();
+    const previous = await seedAgent(companyId, "Previous Assignee");
+    const current = await seedAgent(companyId, "Current Assignee");
+    const seedRun = async (agentId: string, wakeReason: string) => {
+      const issueId = randomUUID();
+      await db.insert(issues).values({
+        id: issueId, companyId, title: "moved ticket", status: "todo", priority: "critical", assigneeAgentId: current,
+      });
+      const id = randomUUID();
+      await db.insert(heartbeatRuns).values({
+        id, companyId, agentId, invocationSource: "assignment", triggerDetail: "system", status: "queued",
+        contextSnapshot: { issueId, taskId: issueId, wakeReason },
+      });
+      await db.update(issues).set({ executionRunId: id }).where(eq(issues.id, issueId));
+      return { id, issueId };
+    };
+    const stale = await seedRun(previous, "issue_assigned");
+    const valid = await seedRun(current, "issue_assigned");
+    await svc.resumeQueuedRuns();
+    const statusOf = async (id: string) =>
+      (await db.select({ status: heartbeatRuns.status }).from(heartbeatRuns).where(eq(heartbeatRuns.id, id)))[0]?.status;
+    expect(await statusOf(stale.id)).toBe("cancelled");
+    expect(await statusOf(valid.id)).toBe("running");
+    const [released] = await db.select({ lock: issues.executionRunId }).from(issues).where(eq(issues.id, stale.issueId));
+    expect(released?.lock).not.toBe(stale.id);
+
+    const commentRun = await seedRun(previous, "issue_comment_mentioned");
+    await svc.resumeQueuedRuns();
+    expect(await statusOf(commentRun.id)).toBe("running");
+  }, 60_000);
+
   it("GEM-2211 rule 5: agent with a 5-assignment batch yields slot after finishing run 1 instead of starving later agent", async () => {
     setFleetEnv({
       PAPERCLIP_FLEET_MAX_RUNNING: "1",

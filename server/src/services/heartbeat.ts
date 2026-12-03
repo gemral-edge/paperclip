@@ -2386,6 +2386,20 @@ export function heartbeatService(db: Db) {
       return null;
     }
 
+    // GEM-3281: the ticket was handed to another agent while this assignment run waited. Running it
+    // would duplicate the new assignee's work; cancelling also releases the issue lock it still holds.
+    const contextIssueId = readNonEmptyString(context.issueId);
+    if (readNonEmptyString(context.wakeReason) === "issue_assigned" && contextIssueId && isUuidLike(contextIssueId)) {
+      const [issue] = await db
+        .select({ assigneeAgentId: issues.assigneeAgentId })
+        .from(issues)
+        .where(and(eq(issues.id, contextIssueId), eq(issues.companyId, run.companyId)));
+      if (issue && issue.assigneeAgentId !== run.agentId) {
+        await cancelRunInternal(run.id, "Cancelled because the issue was reassigned before this run started");
+        return null;
+      }
+    }
+
     const claimed = await claimQueuedRunWithinFleetLimits(run, opts);
     if (!claimed) return null;
     const claimedAt = claimed.updatedAt ?? new Date();
