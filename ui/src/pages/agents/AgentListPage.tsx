@@ -96,13 +96,20 @@ export function AgentListPage() {
   }, []);
 
   const agentMap = new Map(agents.map((a) => [a.slug, a]));
-  const sortedAgents = order.map((s) => agentMap.get(s)).filter(Boolean) as AgentConfig[];
+  const orderedAgents = order.map((s) => agentMap.get(s)).filter(Boolean) as AgentConfig[];
+  const orderedSlugSet = new Set(orderedAgents.map((a) => a.slug));
+  const sortedAgents = [...orderedAgents, ...agents.filter((a) => !orderedSlugSet.has(a.slug))];
+  const [toggleError, setToggleError] = useState<string | null>(null);
 
   const toggleMut = useMutation({
     mutationFn: ({ slug, enabled }: { slug: string; enabled: boolean }) =>
       agentConfigsApi.update(slug, { enabled }),
     onSuccess: () => {
+      setToggleError(null);
       qc.invalidateQueries({ queryKey: ["agent-configs"] });
+    },
+    onError: (err) => {
+      setToggleError(err instanceof Error ? err.message : "Không thể thay đổi trạng thái agent.");
     },
   });
 
@@ -135,6 +142,19 @@ export function AgentListPage() {
           Tạo agent mới
         </Button>
       </div>
+
+      {/* Toggle Error */}
+      {toggleError && (
+        <div
+          role="alert"
+          className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-2.5 text-sm text-destructive flex items-center justify-between gap-2"
+        >
+          <span>{toggleError}</span>
+          <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setToggleError(null)}>
+            Đóng
+          </Button>
+        </div>
+      )}
 
       {/* Loading */}
       {isLoading && (
@@ -175,7 +195,7 @@ export function AgentListPage() {
       {/* Agent Grid (drag-drop reorderable) */}
       {!isLoading && sortedAgents.length > 0 && (
         <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-          <SortableContext items={order} strategy={rectSortingStrategy}>
+          <SortableContext items={sortedAgents.map((a) => a.slug)} strategy={rectSortingStrategy}>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {sortedAgents.map((agent) => (
                 <SortableAgentCard
@@ -190,7 +210,7 @@ export function AgentListPage() {
                     })
                   }
                   onDelete={() => setDeleteSlug(agent.slug)}
-                  isToggling={toggleMut.isPending}
+                  isToggling={toggleMut.isPending && toggleMut.variables?.slug === agent.slug}
                 />
               ))}
             </div>
@@ -203,7 +223,7 @@ export function AgentListPage() {
         <DeleteConfirm
           slug={deleteSlug}
           isDeleting={deleteMut.isPending}
-          error={deleteMut.error instanceof Error ? deleteMut.error.message : null}
+          mutationError={deleteMut.error instanceof Error ? deleteMut.error.message : null}
           onConfirm={() => deleteMut.mutate(deleteSlug)}
           onCancel={() => {
             setDeleteSlug(null);
@@ -257,7 +277,7 @@ function AgentCard({
       {/* Top row: avatar + info */}
       <div className="flex items-start gap-3">
         <div className="w-10 h-10 rounded-full bg-muted flex items-center justify-center shrink-0 text-lg">
-          {agent.avatar || agent.display_name.charAt(0).toUpperCase()}
+          {agent.avatar || (agent.display_name || agent.slug || "?").charAt(0).toUpperCase()}
         </div>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
@@ -290,15 +310,16 @@ function AgentCard({
 
       {/* Actions */}
       <div className="flex items-center gap-1.5 pt-1 border-t">
-        <Button variant="ghost" size="sm" className="text-xs h-7" onClick={onEdit}>
+        <Button type="button" variant="ghost" size="sm" className="text-xs h-7" onClick={onEdit}>
           <Pencil className="h-3 w-3 mr-1" />
           Sửa
         </Button>
-        <Button variant="ghost" size="sm" className="text-xs h-7" onClick={onTest}>
+        <Button type="button" variant="ghost" size="sm" className="text-xs h-7" onClick={onTest}>
           <FlaskConical className="h-3 w-3 mr-1" />
           Thử
         </Button>
         <Button
+          type="button"
           variant="ghost"
           size="sm"
           className="text-xs h-7"
@@ -315,8 +336,10 @@ function AgentCard({
           {agent.enabled ? "Tắt" : "Bật"}
         </Button>
         <Button
+          type="button"
           variant="ghost"
           size="sm"
+          aria-label={`Xóa agent ${agent.slug}`}
           className="text-xs h-7 text-destructive hover:text-destructive ml-auto"
           onClick={onDelete}
         >
@@ -330,32 +353,53 @@ function AgentCard({
 function DeleteConfirm({
   slug,
   isDeleting,
-  error,
+  mutationError,
   onConfirm,
   onCancel,
 }: {
   slug: string;
   isDeleting: boolean;
-  error: string | null;
+  mutationError: string | null;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !isDeleting) {
+        onCancel();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isDeleting, onCancel]);
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="delete-agent-confirm-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !isDeleting) {
+          onCancel();
+        }
+      }}
+    >
       <div className="bg-background border rounded-lg p-6 max-w-sm w-full mx-4 space-y-4">
-        <h3 className="font-semibold">Xác nhận xóa agent</h3>
+        <h3 id="delete-agent-confirm-title" className="font-semibold">Xác nhận xóa agent</h3>
         <p className="text-sm text-muted-foreground">
           Bạn có chắc muốn xóa agent <span className="font-mono font-medium">{slug}</span>?
           Hành động này không thể hoàn tác.
         </p>
-        {error && (
-          <p role="alert" className="text-sm text-destructive">{error}</p>
+        {mutationError && (
+          <p role="alert" className="text-sm text-destructive">{mutationError}</p>
         )}
         <div className="flex justify-end gap-2">
-          <Button variant="outline" size="sm" onClick={onCancel} disabled={isDeleting}>
+          <Button type="button" variant="outline" size="sm" onClick={onCancel} disabled={isDeleting}>
             Hủy
           </Button>
           <Button
+            type="button"
             variant="destructive"
             size="sm"
             onClick={onConfirm}

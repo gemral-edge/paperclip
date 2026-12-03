@@ -20,7 +20,10 @@ function formatVND(n: number): string {
 }
 function timeAgo(d?: string): string {
   if (!d) return '—';
-  const ms = Date.now() - new Date(d).getTime();
+  const parsed = new Date(d).getTime();
+  if (Number.isNaN(parsed)) return '—';
+  const ms = Date.now() - parsed;
+  if (ms < 0) return 'sắp tới';
   if (ms < 3600000) return Math.round(ms / 60000) + ' phút trước';
   if (ms < 86400000) return Math.round(ms / 3600000) + ' giờ trước';
   return Math.round(ms / 86400000) + ' ngày trước';
@@ -66,13 +69,19 @@ export function CustomerDetailPage() {
     enabled: !!id,
   });
 
+  const [actionError, setActionError] = useState<string | null>(null);
+
   const syncGemralMut = useMutation({
     mutationFn: () => crmApi.syncGemral(id!),
+    onSuccess: () => setActionError(null),
+    onError: (err) => setActionError(err instanceof Error ? err.message : 'Không thể đồng bộ Gemral.'),
     onSettled: () => qc.invalidateQueries({ queryKey: ['crm', 'customer', id] }),
   });
 
   const updateMut = useMutation({
     mutationFn: (data: any) => crmApi.updateCustomer(id!, data),
+    onSuccess: () => setActionError(null),
+    onError: (err) => setActionError(err instanceof Error ? err.message : 'Không thể cập nhật thông tin khách hàng.'),
     onSettled: () => qc.invalidateQueries({ queryKey: ['crm', 'customer', id] }),
   });
 
@@ -86,10 +95,14 @@ export function CustomerDetailPage() {
   });
   const addTagMut = useMutation({
     mutationFn: (tagId: string) => crmApi.addTag(id!, tagId),
+    onSuccess: () => setActionError(null),
+    onError: (err) => setActionError(err instanceof Error ? err.message : 'Không thể gắn tag.'),
     onSettled: () => qc.invalidateQueries({ queryKey: ['crm', 'customer', id] }),
   });
   const removeTagMut = useMutation({
     mutationFn: (tagId: string) => crmApi.removeTag(id!, tagId),
+    onSuccess: () => setActionError(null),
+    onError: (err) => setActionError(err instanceof Error ? err.message : 'Không thể gỡ tag.'),
     onSettled: () => qc.invalidateQueries({ queryKey: ['crm', 'customer', id] }),
   });
 
@@ -115,9 +128,18 @@ export function CustomerDetailPage() {
     <div className="flex flex-col lg:flex-row h-full">
       {/* LEFT PANEL — Profile */}
       <div className="w-full lg:w-80 shrink-0 border-b lg:border-b-0 lg:border-r p-5 space-y-4 overflow-y-auto">
-        <Button variant="ghost" size="sm" onClick={goBack}>
+        <Button type="button" variant="ghost" size="sm" onClick={goBack}>
           <ArrowLeft className="mr-1.5 h-4 w-4" /> Quay lại
         </Button>
+
+        {actionError && (
+          <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive flex items-center justify-between gap-2">
+            <span>{actionError}</span>
+            <button type="button" onClick={() => setActionError(null)} aria-label="Đóng thông báo lỗi" className="shrink-0 hover:opacity-80">
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
 
         <div className="text-center">
           <div className="mx-auto h-16 w-16 rounded-full bg-primary/10 flex items-center justify-center text-2xl font-bold text-primary">
@@ -140,13 +162,15 @@ export function CustomerDetailPage() {
               className="mt-2 text-center text-lg font-bold h-9"
             />
           ) : (
-            <h2
+            <button
+              type="button"
               className="mt-2 text-lg font-bold cursor-text rounded px-1 hover:bg-muted/50 inline-block"
               title="Bấm để sửa tên"
+              aria-label={`Sửa tên khách hàng ${c.display_name || ''}`}
               onClick={() => { setNameDraft(c.display_name || ''); setEditingName(true); }}
             >
               {c.display_name || 'Chưa có tên'}
-            </h2>
+            </button>
           )}
           <LeadScoreBadge score={c.lead_score} temperature={c.lead_temperature} size="md" />
         </div>
@@ -158,9 +182,9 @@ export function CustomerDetailPage() {
             <div className="flex items-center gap-2 text-xs" title="Trạng thái gửi email. Đăng ký/huỷ newsletter quản lý ở Resend (suppression list), không sửa tại đây.">
               <span className="text-muted-foreground">Newsletter:</span>
               <span className={`px-1.5 py-0.5 rounded ${
-                (c as any).email_status === 'active' ? 'bg-green-500/10 text-green-600'
+                (c as any).email_status === 'active' ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
                 : (c as any).email_status === 'unsubscribed' ? 'bg-muted text-muted-foreground'
-                : 'bg-amber-500/10 text-amber-600'
+                : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
               }`}>
                 {(c as any).email_status === 'active' ? 'Đang nhận' : (c as any).email_status === 'unsubscribed' ? 'Đã huỷ' : (c as any).email_status}
               </span>
@@ -172,8 +196,8 @@ export function CustomerDetailPage() {
 
         {/* Status */}
         <div>
-          <label className="text-xs font-medium text-muted-foreground">Trạng thái</label>
-          <select value={c.status} onChange={e => updateMut.mutate({ status: e.target.value })} className="w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm mt-1">
+          <label htmlFor="crm-customer-status" className="text-xs font-medium text-muted-foreground">Trạng thái</label>
+          <select id="crm-customer-status" value={c.status} onChange={e => updateMut.mutate({ status: e.target.value })} className="w-full rounded-md border border-input bg-background px-3 py-1.5 text-base sm:text-sm mt-1">
             {Object.entries(statusLabels).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
         </div>
@@ -181,13 +205,14 @@ export function CustomerDetailPage() {
         {/* Nhiệt độ lead — mặc định auto (tính từ lead_score), cho phép override tay.
             Ghi vào lead_temperature_manual; '__auto__' = xoá override → quay về auto. */}
         <div>
-          <label className="text-xs font-medium text-muted-foreground">
+          <label htmlFor="crm-customer-temp" className="text-xs font-medium text-muted-foreground">
             Nhiệt độ lead {c.lead_temperature_manual ? '· tay' : `· tự động (${c.lead_score ?? 0}đ)`}
           </label>
           <select
+            id="crm-customer-temp"
             value={c.lead_temperature_manual || '__auto__'}
             onChange={e => updateMut.mutate({ lead_temperature_manual: e.target.value === '__auto__' ? null : e.target.value })}
-            className="w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm mt-1"
+            className="w-full rounded-md border border-input bg-background px-3 py-1.5 text-base sm:text-sm mt-1"
           >
             <option value="__auto__">Tự động ({tempLabel(c.lead_temperature)})</option>
             <option value="cold">Lạnh</option>
@@ -205,23 +230,34 @@ export function CustomerDetailPage() {
           </div>
         )}
         <div>
-          <label className="text-xs font-medium text-muted-foreground">Hẹn follow-up</label>
+          <label htmlFor="crm-customer-followup" className="text-xs font-medium text-muted-foreground">Hẹn follow-up</label>
           <input
+            id="crm-customer-followup"
             type="date"
             value={c.next_follow_up_at ? c.next_follow_up_at.slice(0, 10) : ''}
-            onChange={e => updateMut.mutate({ next_follow_up_at: e.target.value ? new Date(e.target.value).toISOString() : null })}
-            className="w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm mt-1"
+            onChange={e => {
+              const val = e.target.value;
+              if (!val) {
+                updateMut.mutate({ next_follow_up_at: null });
+                return;
+              }
+              const parsed = new Date(val);
+              if (!Number.isNaN(parsed.getTime())) {
+                updateMut.mutate({ next_follow_up_at: parsed.toISOString() });
+              }
+            }}
+            className="w-full rounded-md border border-input bg-background px-3 py-1.5 text-base sm:text-sm mt-1"
           />
         </div>
 
         {/* Tags — gán/gỡ từ bộ tag CRM (crm_tags), inline autosave */}
         <div>
-          <label className="text-xs font-medium text-muted-foreground">Phân loại (Tags)</label>
+          <label htmlFor="crm-customer-add-tag" className="text-xs font-medium text-muted-foreground">Phân loại (Tags)</label>
           <div className="flex flex-wrap gap-1.5 mt-1">
             {((c.tags as any[]) || []).map((t: any) => (
               <span key={t.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium border bg-muted/40">
                 {t.name}
-                <button onClick={() => removeTagMut.mutate(t.id)} className="hover:text-destructive" title="Gỡ tag">
+                <button type="button" onClick={() => removeTagMut.mutate(t.id)} aria-label={`Gỡ tag ${t.name}`} className="hover:text-destructive" title="Gỡ tag">
                   <X className="h-3 w-3" />
                 </button>
               </span>
@@ -229,10 +265,11 @@ export function CustomerDetailPage() {
             {((c.tags as any[]) || []).length === 0 && <span className="text-xs text-muted-foreground">Chưa có tag</span>}
           </div>
           <select
+            id="crm-customer-add-tag"
             value=""
             onChange={e => { if (e.target.value) addTagMut.mutate(e.target.value); }}
             disabled={addTagMut.isPending}
-            className="w-full rounded-md border border-input bg-background px-2 py-1.5 text-xs mt-1.5"
+            className="w-full rounded-md border border-input bg-background px-2 py-1.5 text-base sm:text-xs mt-1.5"
           >
             <option value="">+ Thêm tag...</option>
             {(allTags as any[])
@@ -287,10 +324,16 @@ export function CustomerDetailPage() {
       {/* RIGHT PANEL — Tabs */}
       <div className="flex-1 overflow-y-auto">
         {/* Tab Bar */}
-        <div className="border-b px-5 flex gap-1">
+        <div role="tablist" aria-label="Chi tiết khách hàng" className="border-b px-5 flex gap-1 overflow-x-auto no-scrollbar">
           {tabs.map(t => (
-            <button key={t.key} onClick={() => setActiveTab(t.key)}
-              className={`flex items-center gap-1.5 px-3 py-3 text-sm border-b-2 transition-colors ${activeTab === t.key ? 'border-primary text-primary font-medium' : 'border-transparent text-muted-foreground hover:text-foreground'}`}>
+            <button
+              key={t.key}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === t.key}
+              onClick={() => setActiveTab(t.key)}
+              className={`flex items-center gap-1.5 px-3 py-3 text-sm border-b-2 transition-colors whitespace-nowrap shrink-0 ${activeTab === t.key ? 'border-primary text-primary font-medium' : 'border-transparent text-muted-foreground hover:text-foreground'}`}
+            >
               <t.icon className="h-4 w-4" />{t.label}
             </button>
           ))}
@@ -354,8 +397,8 @@ export function CustomerDetailPage() {
                           </div>
                           {i.content && <p className="text-sm text-muted-foreground mt-1 line-clamp-2">{i.content}</p>}
                           <div className="flex items-center gap-2 mt-1.5">
-                            {i.channel && <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-600">{i.channel}</span>}
-                            {i.agent_slug && <span className="text-[10px] px-1.5 py-0.5 rounded bg-violet-500/10 text-violet-600">{i.agent_slug}</span>}
+                            {i.channel && <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-700 dark:text-blue-300">{i.channel}</span>}
+                            {i.agent_slug && <span className="text-[10px] px-1.5 py-0.5 rounded bg-violet-500/10 text-violet-700 dark:text-violet-300">{i.agent_slug}</span>}
                           </div>
                         </div>
                       </div>
@@ -395,22 +438,24 @@ export function CustomerDetailPage() {
               {(c.orders || []).length === 0 ? (
                 <p className="text-sm text-muted-foreground py-8 text-center">Chưa có đơn hàng nào.</p>
               ) : (
-                <table className="w-full text-sm">
-                  <thead><tr className="border-b bg-muted/30">
-                    <th className="px-4 py-2 text-left">Mã đơn</th>
-                    <th className="px-4 py-2 text-left">Trạng thái</th>
-                    <th className="px-4 py-2 text-right">Tổng</th>
-                    <th className="px-4 py-2 text-right">Ngày</th>
-                  </tr></thead>
-                  <tbody>{(c.orders || []).map((o: any) => (
-                    <tr key={o.id} className="border-b hover:bg-muted/30">
-                      <td className="px-4 py-2 font-mono text-xs">{o.order_number}</td>
-                      <td className="px-4 py-2"><span className="rounded-full bg-blue-500/10 text-blue-600 px-2 py-0.5 text-xs">{o.status}</span></td>
-                      <td className="px-4 py-2 text-right tabular-nums">{formatVND(parseFloat(o.total))}</td>
-                      <td className="px-4 py-2 text-right text-xs text-muted-foreground">{timeAgo(o.created_at)}</td>
-                    </tr>
-                  ))}</tbody>
-                </table>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead><tr className="border-b bg-muted/30">
+                      <th scope="col" className="px-4 py-2 text-left">Mã đơn</th>
+                      <th scope="col" className="px-4 py-2 text-left">Trạng thái</th>
+                      <th scope="col" className="px-4 py-2 text-right">Tổng</th>
+                      <th scope="col" className="px-4 py-2 text-right">Ngày</th>
+                    </tr></thead>
+                    <tbody>{(c.orders || []).map((o: any) => (
+                      <tr key={o.id} className="border-b hover:bg-muted/30">
+                        <td className="px-4 py-2 font-mono text-xs">{o.order_number}</td>
+                        <td className="px-4 py-2"><span className="rounded-full bg-blue-500/10 text-blue-700 dark:text-blue-300 px-2 py-0.5 text-xs">{o.status}</span></td>
+                        <td className="px-4 py-2 text-right tabular-nums">{formatVND(parseFloat(o.total))}</td>
+                        <td className="px-4 py-2 text-right text-xs text-muted-foreground">{timeAgo(o.created_at)}</td>
+                      </tr>
+                    ))}</tbody>
+                  </table>
+                </div>
               )}
             </div>
           )}
@@ -421,24 +466,26 @@ export function CustomerDetailPage() {
               {(c.tickets || []).length === 0 ? (
                 <p className="text-sm text-muted-foreground py-8 text-center">Chưa có phiếu hỗ trợ nào.</p>
               ) : (
-                <table className="w-full text-sm">
-                  <thead><tr className="border-b bg-muted/30">
-                    <th className="px-4 py-2 text-left">Mã</th>
-                    <th className="px-4 py-2 text-left">Tiêu đề</th>
-                    <th className="px-4 py-2 text-left">Ưu tiên</th>
-                    <th className="px-4 py-2 text-left">Trạng thái</th>
-                    <th className="px-4 py-2 text-right">Ngày</th>
-                  </tr></thead>
-                  <tbody>{(c.tickets || []).map((t: any) => (
-                    <tr key={t.id} className="border-b hover:bg-muted/30">
-                      <td className="px-4 py-2 font-mono text-xs">{t.ticket_number}</td>
-                      <td className="px-4 py-2">{t.title}</td>
-                      <td className="px-4 py-2"><span className="rounded-full bg-yellow-500/10 text-yellow-700 px-2 py-0.5 text-xs">{t.priority}</span></td>
-                      <td className="px-4 py-2"><span className="rounded-full bg-blue-500/10 text-blue-600 px-2 py-0.5 text-xs">{t.status}</span></td>
-                      <td className="px-4 py-2 text-right text-xs text-muted-foreground">{timeAgo(t.created_at)}</td>
-                    </tr>
-                  ))}</tbody>
-                </table>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead><tr className="border-b bg-muted/30">
+                      <th scope="col" className="px-4 py-2 text-left">Mã</th>
+                      <th scope="col" className="px-4 py-2 text-left">Tiêu đề</th>
+                      <th scope="col" className="px-4 py-2 text-left">Ưu tiên</th>
+                      <th scope="col" className="px-4 py-2 text-left">Trạng thái</th>
+                      <th scope="col" className="px-4 py-2 text-right">Ngày</th>
+                    </tr></thead>
+                    <tbody>{(c.tickets || []).map((t: any) => (
+                      <tr key={t.id} className="border-b hover:bg-muted/30">
+                        <td className="px-4 py-2 font-mono text-xs">{t.ticket_number}</td>
+                        <td className="px-4 py-2">{t.title}</td>
+                        <td className="px-4 py-2"><span className="rounded-full bg-amber-500/10 text-amber-700 dark:text-amber-300 px-2 py-0.5 text-xs">{t.priority}</span></td>
+                        <td className="px-4 py-2"><span className="rounded-full bg-blue-500/10 text-blue-700 dark:text-blue-300 px-2 py-0.5 text-xs">{t.status}</span></td>
+                        <td className="px-4 py-2 text-right text-xs text-muted-foreground">{timeAgo(t.created_at)}</td>
+                      </tr>
+                    ))}</tbody>
+                  </table>
+                </div>
               )}
             </div>
           )}
@@ -450,7 +497,7 @@ export function CustomerDetailPage() {
                 <Card className="p-6 text-center">
                   <Brain className="h-10 w-10 mx-auto text-muted-foreground/40 mb-3" />
                   <p className="text-sm text-muted-foreground">Khách chưa liên kết tài khoản Gemral App.</p>
-                  <Button variant="outline" size="sm" className="mt-3" onClick={() => syncGemralMut.mutate()}>
+                  <Button type="button" variant="outline" size="sm" className="mt-3" disabled={syncGemralMut.isPending} onClick={() => syncGemralMut.mutate()}>
                     <Link2 className="mr-1.5 h-4 w-4" /> Thử liên kết
                   </Button>
                 </Card>
@@ -482,9 +529,9 @@ export function CustomerDetailPage() {
                             <span>{co.title}</span>
                             <div className="flex items-center gap-2">
                               <div className="w-24 h-2 bg-muted rounded-full overflow-hidden">
-                                <div className="h-full bg-primary rounded-full" style={{ width: `${co.progress}%` }} />
+                                <div className="h-full bg-primary rounded-full" style={{ width: `${Math.min(100, Math.max(0, Number(co.progress) || 0))}%` }} />
                               </div>
-                              <span className="text-xs tabular-nums">{co.progress}%</span>
+                              <span className="text-xs tabular-nums">{Math.min(100, Math.max(0, Number(co.progress) || 0))}%</span>
                             </div>
                           </div>
                         ))}
