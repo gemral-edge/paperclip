@@ -60,6 +60,7 @@ import kgRoutes from "./channels/kg-routes.js";
 import socialRoutes from "./channels/social-routes.js";
 import socialAnalyticsRoutes from "./channels/social-analytics-routes.js";
 import systemRoutes from "./routes/system-routes.js";
+import { createTempMediaRoutes } from "./routes/temp-media.js";
 import { applyUiBranding } from "./ui-branding.js";
 import { logger } from "./middleware/logger.js";
 import { DEFAULT_LOCAL_PLUGIN_DIR, pluginLoader } from "./services/plugin-loader.js";
@@ -392,6 +393,9 @@ export async function createApp(
   // Training Room (Sprint B + C) — REST endpoints; WS upgrade is wired in index.ts
   const { trainingRouter } = await import("./training/training-routes.js");
   api.use("/training", trainingRouter);
+  const { tempMediaLocalRoutes, tempMediaPublicRoutes } = createTempMediaRoutes();
+  api.use("/temp-media", tempMediaLocalRoutes);
+  app.use("/temp-media", tempMediaPublicRoutes);
   app.use("/api", api);
   app.use("/api", (_req, res) => {
     res.status(404).json({ error: "API route not found" });
