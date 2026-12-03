@@ -22,6 +22,7 @@ import {
 import { conflict, notFound } from "../errors.js";
 import { logger } from "../middleware/logger.js";
 import { boundedPoll } from "./bounded-poll.js";
+import { selectAllAgentRows } from "./agent-row-cache.js";
 import { publishLiveEvent } from "./live-events.js";
 import { HEARTBEAT_SKIP_STATUSES, isHeartbeatSkipped } from "./heartbeat-eligibility.js";
 import {
@@ -5482,7 +5483,7 @@ export function heartbeatService(db: Db) {
       const fleet = readFleetThrottleConfig();
       const effectiveProcessStartMs = options.processStartMs ?? SCHEDULER_PROCESS_STARTED_AT_MS;
       // F2: quét danh sách agent bounded 15s (SET LOCAL). Pass 2 (fire/enqueue per-agent) dùng db thường.
-      const allAgents = await boundedPoll(db, (tx) => tx.select().from(agents));
+      const allAgents = await boundedPoll(db, (tx) => selectAllAgentRows(db, tx));
       // GEM-1443: per-phase timing so a slow tick says WHERE it spent the time.
       const phases: Record<string, number> = { pollAgents: Date.now() - tickStartedAtMs };
       let phaseStartedAtMs = Date.now();
