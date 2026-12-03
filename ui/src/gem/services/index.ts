@@ -162,18 +162,6 @@ export type {
 } from "./jobs/schedulerService";
 
 // ---------------------------------------------------------------------------
-// Phase 5: Webhook service
-// ---------------------------------------------------------------------------
-export { webhookService } from "./api/webhookService";
-export type {
-  WebhookEventType,
-  WebhookChannel,
-  WebhookConfig,
-  WebhookPayload,
-  WebhookSendResult,
-} from "./api/webhookService";
-
-// ---------------------------------------------------------------------------
 // Phase 5: Backup service
 // ---------------------------------------------------------------------------
 export { backupService } from "./utils/backupService";

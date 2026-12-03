@@ -172,13 +172,13 @@ function renderMarkdown(md: string): string {
 }
 
 const statusLabels: Record<string, string> = {
-  draft: 'Nháp', approved: 'Đã duyệt', rejected: 'Từ chối',
+  draft: 'Nháp', approved: 'Đã duyệt', revision: 'Cần sửa',
   published: 'Đã đăng', scheduled: 'Đã lên lịch',
 };
 const statusColors: Record<string, string> = {
   draft: 'bg-gray-500/10 text-gray-600',
   approved: 'bg-green-500/10 text-green-600',
-  rejected: 'bg-red-500/10 text-red-600',
+  revision: 'bg-red-500/10 text-red-600',
   published: 'bg-blue-500/10 text-blue-600',
   scheduled: 'bg-yellow-500/10 text-yellow-700',
 };
@@ -280,7 +280,7 @@ const CONTENT_TYPE_OPTIONS: { value: string; isDoc?: boolean; group?: string }[]
   { value: 'vip-personal-touch', isDoc: true, group: 'vip' },
 ];
 
-const STATUS_OPTIONS = ['draft', 'approved', 'rejected', 'published', 'scheduled'];
+const STATUS_OPTIONS = ['draft', 'approved', 'revision', 'published', 'archived']; // = cc_scripts_status_check
 const BRAND_OPTIONS = ['jennie', 'generic'];
 
 // ---------------------------------------------------------------------------
@@ -1824,6 +1824,7 @@ export function ContentTab() {
   });
   const rejectMut = useMutation({
     mutationFn: ({ id, reason }: { id: string; reason: string }) => opsApi.rejectScript(id, reason),
+    onError: (e: any) => pushToast({ title: e?.message || 'Lỗi từ chối', tone: 'error' }),
     onSettled: () => { inv(); setRejectId(null); setRejectReason(''); },
   });
   const deleteMut = useMutation({

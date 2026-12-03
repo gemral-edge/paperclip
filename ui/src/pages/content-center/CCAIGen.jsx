@@ -2007,10 +2007,11 @@ export default function AiGenPage() {
       const now = new Date();
       const { plannerService } = await import('@gem/services');
       Object.entries(plannerData).forEach(([date, items]) => {
-        items.forEach((item) => {
+        items.forEach(async (item) => {
           if (item.status !== 'scheduled' || !item.scheduledContent?.emailData) return;
           const scheduledTime = new Date(`${date}T${item.time || '00:00'}`);
           if (now >= scheduledTime) {
+            if (!(await plannerService.claimScheduled(item.id))) return;
             const { from, to, subject, html } = item.scheduledContent.emailData;
             opsApi.sendEmail({ from, to, subject, html })
               .then(data => {

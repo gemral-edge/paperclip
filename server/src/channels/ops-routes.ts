@@ -258,8 +258,12 @@ router.post('/content-pipeline/scripts/:id/approve', async (req, res) => {
 router.post('/content-pipeline/scripts/:id/reject', async (req, res) => {
   try {
     const { reason } = req.body;
+    const { data: cur, error: curErr } = await supabase.from('cc_scripts')
+      .select('metadata').eq('id', req.params.id).single();
+    if (curErr) throw curErr;
+    // cc_scripts_status_check has no 'rejected': a turned-down script goes back to 'revision'
     const { data, error } = await supabase.from('cc_scripts')
-      .update({ status: 'rejected', rejection_reason: reason })
+      .update({ status: 'revision', metadata: { ...(cur.metadata || {}), rejection_reason: reason || null, rejected_at: new Date().toISOString() } })
       .eq('id', req.params.id).select('*').single();
     if (error) throw error;
     res.json(data);
@@ -1149,18 +1153,6 @@ router.put('/affiliate/:id/tier', async (req, res) => {
 router.put('/affiliate/:id/status', async (req, res) => {
   try { await supabase.from('affiliate_profiles').update({ is_active: req.body.is_active }).eq('id', req.params.id); res.json({ success: true }); }
   catch (err: any) { res.status(500).json({ error: err.message }); }
-});
-
-router.post('/affiliate/:id/pay-commission', async (req, res) => {
-  try {
-    await supabase.from('commission_sales').update({ payment_status: 'paid', paid_at: new Date().toISOString() }).eq('affiliate_id', req.params.id).eq('payment_status', 'pending');
-    res.json({ success: true });
-  } catch (err: any) { res.status(500).json({ error: err.message }); }
-});
-
-router.get('/affiliate/:id/commission', async (req, res) => {
-  try { const { data } = await supabase.from('commission_sales').select('*').eq('affiliate_id', req.params.id).order('created_at', { ascending: false }); res.json(data || []); }
-  catch { res.json([]); }
 });
 
 // ═══════════════════════════════════════════════════════

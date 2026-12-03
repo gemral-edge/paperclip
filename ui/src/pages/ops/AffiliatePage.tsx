@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@/lib/router";
-import { Users, Check, X, DollarSign, Mail, Copy, Pause, Play, Search, Plus, Loader2, Trash2 } from "lucide-react";
+import { Users, Check, X, Mail, Copy, Pause, Play, Search, Plus, Loader2, Trash2 } from "lucide-react";
 import { copyToClipboard } from "@/lib/clipboard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -57,7 +57,6 @@ export function AffiliatePage() {
     queryFn: () => opsApi.getAffiliateList({ ...(tierFilter && { tier: tierFilter }), ...(search && { search }) }),
     staleTime: 15_000,
   });
-  const { data: unpaid } = useQuery({ queryKey: ['ops', 'affiliate', 'unpaid'], queryFn: () => opsApi.getAffiliateList({ unpaid: 'true' }), staleTime: 30_000 });
 
   // Live: auto-refresh on partnership_applications + affiliate_commissions changes
   useLiveInvalidate({
@@ -66,7 +65,6 @@ export function AffiliatePage() {
       ['ops', 'affiliate', 'stats'],
       ['ops', 'affiliate', 'pending'],
       ['ops', 'affiliate', 'list'],
-      ['ops', 'affiliate', 'unpaid'],
     ],
   });
 
@@ -77,7 +75,6 @@ export function AffiliatePage() {
   });
   const tierMut = useMutation({ mutationFn: ({ id, tier }: { id: string; tier: string }) => opsApi.updateAffiliateTier(id, tier), onSettled: inv });
   const statusMut = useMutation({ mutationFn: ({ id, active }: { id: string; active: boolean }) => opsApi.updateAffiliateStatus(id, active), onSettled: inv });
-  const payMut = useMutation({ mutationFn: (id: string) => opsApi.payCommission(id), onSettled: inv });
 
   return (
     <div className="space-y-4 p-6">
@@ -185,9 +182,6 @@ export function AffiliatePage() {
                   </td>
                   <td className="px-4 py-3 text-right">
                     <div className="flex gap-1 justify-end">
-                      <Button size="sm" variant="outline" onClick={() => payMut.mutate(ctv.id)} disabled={payMut.isPending}>
-                        <DollarSign className="h-3 w-3" />
-                      </Button>
                       <Button size="sm" variant="ghost" onClick={() => statusMut.mutate({ id: ctv.id, active: !ctv.is_active })}>
                         {ctv.is_active ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
                       </Button>
@@ -199,34 +193,6 @@ export function AffiliatePage() {
           </table>
         )}
       </Card>
-
-      {/* Unpaid commissions */}
-      {(unpaid || []).filter((c: any) => (c.unpaid_commission || 0) > 0).length > 0 && (
-        <Card className="p-4">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-sm font-semibold">Hoa hồng chưa thanh toán</h3>
-            <Button size="sm" variant="outline" onClick={() => (unpaid || []).filter((c: any) => (c.unpaid_commission || 0) > 0).forEach((c: any) => payMut.mutate(c.id))} disabled={payMut.isPending}>
-              <DollarSign className="h-3 w-3 mr-1" /> Thanh toán tất cả
-            </Button>
-          </div>
-          <div className="space-y-2">
-            {(unpaid || []).filter((c: any) => (c.unpaid_commission || 0) > 0).map((c: any) => (
-              <div key={c.id} className="flex items-center justify-between p-3 rounded-lg bg-muted/30">
-                <div>
-                  <span className="text-sm font-medium">{c.full_name || c.display_name || '—'}</span>
-                  <span className="text-xs text-muted-foreground ml-2">{formatVND(c.unpaid_commission || c.total_commission || 0)}</span>
-                </div>
-                <div className="flex gap-1">
-                  <Button size="sm" onClick={() => payMut.mutate(c.id)} disabled={payMut.isPending}>
-                    <DollarSign className="h-3 w-3 mr-1" /> Thanh toán
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={() => navigate(`/crm/customers/${c.user_id || c.id}`)}>Chi tiết</Button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </Card>
-      )}
 
       {/* Cron Jobs */}
       <Card className="p-4">

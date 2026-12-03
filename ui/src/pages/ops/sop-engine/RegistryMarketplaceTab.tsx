@@ -1091,11 +1091,10 @@ function TrainingSubTab() {
       entityPath="/api/registry/training/enrollments"
       queryKey="training_enrollments"
       columns={[
-        { header: 'Agent', field: 'agent_slug', width: '160px' },
-        { header: 'Topic', field: 'topic' },
+        { header: 'Agent', field: 'student_slug', width: '160px' },
+        { header: 'Reason', field: 'reason' },
         { header: 'Status', field: 'status', width: '100px' },
-        { header: 'Progress', field: 'progress_pct', width: '80px' },
-        { header: 'Created', field: 'created_at', width: '160px' },
+        { header: 'Enrolled', field: 'enrolled_at', width: '160px' },
       ]}
       rowActions={rowActions}
     />

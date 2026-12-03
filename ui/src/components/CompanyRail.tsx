@@ -174,7 +174,7 @@ export function CompanyRail() {
     return result;
   }, [companyIds, sidebarBadgeQueries]);
 
-  // --- Persistent order via useUIOrder (localStorage cache + Supabase SSOT) ---
+  // --- Persistent order via useUIOrder (localStorage) ---
   const defaultIds = useMemo(() => sidebarCompanies.map((c) => c.id), [sidebarCompanies]);
   const [orderedIds, setOrderedIds] = useUIOrder<string>('sidebar.companyOrder.v1', defaultIds);
 
@@ -211,7 +211,7 @@ export function CompanyRail() {
       if (oldIndex === -1 || newIndex === -1) return;
 
       const newIds = arrayMove(ids, oldIndex, newIndex);
-      setOrderedIds(newIds); // useUIOrder tự save localStorage + Supabase
+      setOrderedIds(newIds); // useUIOrder tự save localStorage
     },
     [orderedCompanies, setOrderedIds]
   );

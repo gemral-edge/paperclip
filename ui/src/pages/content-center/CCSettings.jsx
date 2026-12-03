@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import CCSelect from './CCSelect';
 import { supabase } from '../../lib/supabaseClient';
-import { useAuth } from '../../lib/authCompat';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { useToast } from '@/context/ToastContext';
 const formatDate = (d) => d ? new Date(d).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
@@ -52,7 +51,6 @@ const EMPTY_CONNECT_FORM = {
 export default function SettingsPage() {
   const confirm = useConfirm();
   const { pushToast } = useToast();
-  const { user } = useAuth();
   const [activeTab, setActiveTab] = useState('general');
   const [showApiKey, setShowApiKey] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -133,7 +131,7 @@ export default function SettingsPage() {
         const updatePayload = {
           is_connected: true,
           connected_at: new Date().toISOString(),
-          display_name: connectForm.display_name.trim() || null,
+          display_name: connectForm.display_name.trim() || connectingPlatform.name,
           page_id: connectForm.page_id.trim() || null,
         };
         if (connectForm.access_token.trim()) {
@@ -152,10 +150,9 @@ export default function SettingsPage() {
             platform: connectingPlatform.name,
             is_connected: true,
             connected_at: new Date().toISOString(),
-            display_name: connectForm.display_name.trim() || null,
+            display_name: connectForm.display_name.trim() || connectingPlatform.name,
             access_token: connectForm.access_token.trim() || null,
             page_id: connectForm.page_id.trim() || null,
-            created_by: user?.id || null,
           });
         if (error) throw error;
       }

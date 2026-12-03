@@ -595,45 +595,20 @@ router.get('/customers/:id/segments', async (req, res) => {
   }
 });
 
-// ─── Webhook Logs + Replay ───
+// ─── Webhook Logs ───
 
 // GET /api/channels/crm/webhooks/logs — recent webhook events
 router.get('/webhooks/logs', async (_req, res) => {
   try {
-    const { data } = await supabase
-      .from('shopify_webhook_events')
-      .select('id, source, event, body, status, created_at')
+    const { data, error } = await supabase
+      .from('shopify_webhook_logs')
+      .select('id, topic, processed, created_at')
       .order('created_at', { ascending: false })
       .limit(20);
-    res.json(data || []);
-  } catch {
-    res.json([]);
-  }
-});
-
-// POST /api/channels/crm/webhooks/replay/:id — replay a webhook event
-router.post('/webhooks/replay/:id', async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { data, error } = await supabase
-      .from('shopify_webhook_events')
-      .select('*')
-      .eq('id', id)
-      .single();
-    if (error || !data) return res.status(404).json({ error: 'Log not found' });
-
-    // Re-POST the original body to the local Shopify webhook endpoint
-    const body = typeof data.body === 'string' ? data.body : JSON.stringify(data.body);
-    const resp = await fetch('http://127.0.0.1:3101/api/channels/shopify/webhook', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Shopify-Topic': data.event || 'orders/create',
-        'X-Paperclip-Replay': '1',
-      },
-      body,
-    });
-    res.json({ ok: resp.ok, status: resp.status, replayed_id: id });
+    if (error) throw error;
+    res.json((data || []).map((l) => ({
+      id: l.id, source: 'shopify', event: l.topic, status: l.processed ? 'success' : 'pending', created_at: l.created_at,
+    })));
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }

@@ -20,7 +20,7 @@ if (!supabaseUrl || !supabaseKey) {
 
 // GEM-1069: 2 bảng PII/tốn tiền KHÔNG còn policy anon → REST của chúng đi qua server Paperclip
 // (service_role, server/src/channels/cc-db-proxy.ts). Consumer `supabase.from('cc_email_sends')…` giữ nguyên.
-const CC_PROXIED_TABLES = new Set(["cc_email_sends", "cc_generation_jobs"]);
+const CC_PROXIED_TABLES = new Set(["cc_email_sends", "cc_generation_jobs", "cc_planner_items"]);
 const REST_PREFIX = `${supabaseUrl}/rest/v1/`;
 const proxiedFetch: typeof fetch = (input, init) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;

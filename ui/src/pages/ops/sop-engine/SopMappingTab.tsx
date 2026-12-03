@@ -13,7 +13,6 @@ import {
   RefreshCw,
   X,
   Save,
-  Brain,
   Link2,
   Pencil,
   Network,
@@ -57,12 +56,10 @@ interface Sop {
   agents?: string[];
   cron?: string;
   dependencies?: string[];
-  reme_synced_at?: string;
   lastRunAt?: string;
   lastRunStatus?: string;
   tags?: string[];
   body_markdown?: string;   // DB column name (mirrors body field)
-  inject_reme?: boolean;
 }
 
 interface Execution {
@@ -182,11 +179,6 @@ async function saveSop(sopId: string, data: Partial<Sop>): Promise<void> {
   if (!res.ok) throw new Error("Không lưu được SOP");
 }
 
-async function injectReme(sopId: string): Promise<void> {
-  const res = await fetch(`/api/ops/sop-engine/sops/${sopId}/reme`, { method: "POST" });
-  if (!res.ok) throw new Error("Không inject được ReMe");
-}
-
 async function runSopBatch(sopIds: string[]): Promise<void> {
   const res = await fetch("/api/ops/sop-engine/execute/batch", {
     method: "POST",
@@ -194,15 +186,6 @@ async function runSopBatch(sopIds: string[]): Promise<void> {
     body: JSON.stringify({ sopIds }),
   });
   if (!res.ok) throw new Error("Không chạy batch được");
-}
-
-async function injectRemeBatch(sopIds: string[]): Promise<void> {
-  const res = await fetch("/api/ops/sop-engine/reme/batch", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ sopIds }),
-  });
-  if (!res.ok) throw new Error("Không inject batch ReMe được");
 }
 
 /* ═══ Helpers ═══ */
@@ -321,14 +304,6 @@ export function SopMappingTab() {
     onSuccess: () => {
       clearSelection();
       qc.invalidateQueries({ queryKey: QK_STATS });
-      qc.invalidateQueries({ queryKey: ["sop-engine-sops"] });
-    },
-  });
-
-  const batchRemeMutation = useMutation({
-    mutationFn: () => injectRemeBatch(Array.from(selectedIds)),
-    onSuccess: () => {
-      clearSelection();
       qc.invalidateQueries({ queryKey: ["sop-engine-sops"] });
     },
   });
@@ -596,19 +571,6 @@ export function SopMappingTab() {
             )}
             Generate batch
           </Button>
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={batchRemeMutation.isPending}
-            onClick={() => batchRemeMutation.mutate()}
-          >
-            {batchRemeMutation.isPending ? (
-              <Loader2 className="h-3 w-3 animate-spin mr-1" />
-            ) : (
-              <Brain className="h-3 w-3 mr-1" />
-            )}
-            Inject ReMe
-          </Button>
           <Button size="xs" variant="ghost" onClick={clearSelection}>
             Bỏ chọn
           </Button>
@@ -701,14 +663,6 @@ function SopRow({
       setEditMode(false);
       setEditDraft({});
       onInvalidate();
-    },
-  });
-
-  // Inject ReMe mutation
-  const remeMutation = useMutation({
-    mutationFn: () => injectReme(sop.sopId),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["sop-engine-sops"] });
     },
   });
 
@@ -1105,36 +1059,6 @@ function SopRow({
             />
           </div>
 
-          {/* ── 5.5 ReMe status ── */}
-          <div className="space-y-2">
-            <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
-              ReMe
-            </h4>
-            <div className="flex items-center gap-3">
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={remeMutation.isPending}
-                onClick={() => remeMutation.mutate()}
-              >
-                {remeMutation.isPending ? (
-                  <Loader2 className="h-3 w-3 animate-spin mr-1" />
-                ) : (
-                  <Brain className="h-3 w-3 mr-1" />
-                )}
-                Inject ReMe
-              </Button>
-              {sop.reme_synced_at && (
-                <span className="text-[10px] text-muted-foreground">
-                  Đồng bộ: {new Date(sop.reme_synced_at).toLocaleString("vi-VN")}
-                </span>
-              )}
-              {remeMutation.isSuccess && (
-                <span className="text-[10px] text-green-600">Đã inject</span>
-              )}
-            </div>
-          </div>
-
           {/* ── 5.6 Dependencies ── */}
           {sop.dependencies && sop.dependencies.length > 0 && (
             <div className="space-y-2">
@@ -1264,19 +1188,6 @@ function SopRow({
                 Huỷ
               </Button>
             )}
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={remeMutation.isPending}
-              onClick={() => remeMutation.mutate()}
-            >
-              {remeMutation.isPending ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" />
-              ) : (
-                <Brain className="h-3.5 w-3.5 mr-1" />
-              )}
-              Inject ReMe
-            </Button>
           </div>
         </div>
       )}

@@ -963,25 +963,13 @@ function APIIntegrationTab() {
   };
 
   // Webhooks logs
-  const { data: webhookLogs, refetch: refetchLogs } = useQuery({
+  const { data: webhookLogs } = useQuery({
     queryKey: ["webhook-logs"],
     queryFn: () => apiGet<any[]>("/api/channels/crm/webhooks/logs", []),
     staleTime: 30_000,
   });
 
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
-  const [replayResult, setReplayResult] = useState<Record<string, { ok: boolean; msg: string }>>({});
-  const replayWebhook = async (id: string) => {
-    try {
-      const r = await fetchOk(`/api/channels/crm/webhooks/replay/${id}`, { method: "POST" }, "Lỗi replay webhook");
-      const data = await r.json();
-      setReplayResult((p) => ({ ...p, [id]: { ok: !!data.ok, msg: data.ok ? "Đã replay" : data.error || `HTTP ${r.status}` } }));
-      refetchLogs();
-    } catch (err: any) {
-      setReplayResult((p) => ({ ...p, [id]: { ok: false, msg: err.message } }));
-    }
-  };
-
   return (
     <div className="space-y-4">
       {/* Section 1: API Keys */}
@@ -1096,7 +1084,6 @@ function APIIntegrationTab() {
                   <th className="py-1.5 px-2 text-xs font-medium text-muted-foreground">Nguồn</th>
                   <th className="py-1.5 px-2 text-xs font-medium text-muted-foreground">Sự kiện</th>
                   <th className="py-1.5 px-2 text-xs font-medium text-muted-foreground">Trạng thái</th>
-                  <th className="py-1.5 px-2 text-xs font-medium text-muted-foreground text-right">Replay</th>
                 </tr>
               </thead>
               <tbody>
@@ -1108,20 +1095,6 @@ function APIIntegrationTab() {
                     <td className="py-1.5 px-2 text-xs">{log.source || "—"}</td>
                     <td className="py-1.5 px-2 text-xs truncate max-w-[200px]">{log.event || log.body || "—"}</td>
                     <td className="py-1.5 px-2"><StatusDot status={log.status || "pending"} /></td>
-                    <td className="py-1.5 px-2 text-right">
-                      {log.id && (
-                        <div className="flex items-center justify-end gap-1">
-                          {replayResult[log.id] && (
-                            <span className={`text-[10px] ${replayResult[log.id].ok ? "text-green-600" : "text-red-500"}`}>
-                              {replayResult[log.id].msg}
-                            </span>
-                          )}
-                          <Button size="sm" variant="ghost" title="Replay" onClick={() => replayWebhook(log.id)}>
-                            <RefreshCw className="h-3 w-3" />
-                          </Button>
-                        </div>
-                      )}
-                    </td>
                   </tr>
                 ))}
               </tbody>

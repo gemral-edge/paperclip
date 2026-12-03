@@ -2,6 +2,7 @@
 
 import { supabase } from '../zalo-personal/supabase.js';
 import { MemoryService } from './memory-service.js';
+import { likeEscape } from './agent-tool-handlers.js';
 import { computePaymentSignals, type PaymentSignals } from '../session-history-util.js';
 import type { SessionMessage } from '../types.js';
 
@@ -85,6 +86,7 @@ export class ContextBuilder {
       const signals = computePaymentSignals(history || []);
       ctx += this.buildPaymentRules(signals);
     } catch (err) {
+      console.error('[CRM context] order ledger failed:', (err as Error)?.message || err);
       // Fail-closed toward "0 đã trả": if the ledger can't be built, still print the rules.
       ctx += this.buildPaymentRules({ imagesAfterStk: 0, customerClaimsPaid: false });
     }
@@ -165,25 +167,6 @@ export class ContextBuilder {
     const memoryContext = await memoryService.retrieve(customerId, 'recent conversations').catch(() => '');
     if (memoryContext) ctx += memoryContext;
 
-    // Sprint D10: Knowledge Graph entities related to this customer
-    // Pulls top 3 entities the KG extractor has linked to this customer in
-    // past chats (products mentioned, courses asked about, crystals viewed).
-    try {
-      const { data: kgEntities } = await supabase
-        .from('kg_entities')
-        .select('entity_type, entity_name, properties')
-        .eq('linked_customer_id', customerId)
-        .order('updated_at', { ascending: false })
-        .limit(5);
-
-      if (kgEntities && kgEntities.length > 0) {
-        ctx += '\n\n[KNOWLEDGE GRAPH — Entities khách đã quan tâm]';
-        for (const e of kgEntities) {
-          ctx += `\n• ${e.entity_type}: ${e.entity_name}`;
-        }
-      }
-    } catch { /* table may not exist yet — fail silent */ }
-
     ctx += `\n\n[HƯỚNG DẪN TOOLS]
 - Dùng tool "crm_update" để cập nhật thông tin khách
 - Dùng tool "create_ticket" nếu cần escalate vấn đề
@@ -215,7 +198,7 @@ export class ContextBuilder {
 
   /**
    * Build [SỔ ĐƠN HÀNG] from shopify_orders with an identity provenance gate:
-   * shopify_customer_id > email > phone. If the phone/email maps to another active CRM
+   * email > phone (shopify_orders has no Shopify customer id column). If the phone/email maps to another active CRM
    * record, or the matched orders span multiple customer emails, skip injection entirely
    * (do NOT leak another customer's orders — Codex F1). Returns the block text.
    */
@@ -224,7 +207,6 @@ export class ContextBuilder {
     const SKIP = `${HEAD}\n• Bỏ qua — định danh (SĐT/email) trùng nhiều hồ sơ khách, nhân viên kiểm tra tay.`;
     const email = String(c.email || c.shopify_customer_email || '').trim().toLowerCase();
     const phones = this.normalizePhones(c.phone);
-    const shopifyCustId = c.shopify_customer_id;
 
     // Conflict: same identity on >1 active CRM record → ambiguous, do not inject.
     if (email) {
@@ -240,31 +222,32 @@ export class ContextBuilder {
 
     const cols = 'order_number, financial_status, fulfillment_status, total_price, created_at, line_items, email, customer_email';
     let rows: any[] = [];
-    if (shopifyCustId) {
-      const { data } = await supabase.from('shopify_orders').select(cols)
-        .eq('shopify_customer_id', shopifyCustId).order('created_at', { ascending: false }).limit(5);
-      rows = data || [];
-    } else if (email) {
+    // A failed query must not read as "no orders": throw, buildContext then leaves the ledger out.
+    if (email) {
+      // ilike: some shopify_orders rows keep the customer's original casing
       const [a, b] = await Promise.all([
-        supabase.from('shopify_orders').select(cols).eq('email', email).order('created_at', { ascending: false }).limit(5),
-        supabase.from('shopify_orders').select(cols).eq('customer_email', email).order('created_at', { ascending: false }).limit(5),
+        supabase.from('shopify_orders').select(cols).ilike('email', likeEscape(email)).order('created_at', { ascending: false }).limit(5),
+        supabase.from('shopify_orders').select(cols).ilike('customer_email', likeEscape(email)).order('created_at', { ascending: false }).limit(5),
       ]);
+      if (a.error || b.error) throw a.error || b.error;
       const merged = new Map<string, any>();
       for (const r of [...(a.data || []), ...(b.data || [])]) merged.set(String(r.order_number), r);
       rows = [...merged.values()];
     } else if (phones.length) {
-      const { data } = await supabase.from('shopify_orders').select(cols)
+      const { data, error } = await supabase.from('shopify_orders').select(cols)
         .in('phone', phones).order('created_at', { ascending: false }).limit(5);
+      if (error) throw error;
       rows = data || [];
     }
 
     // Đơn web Yinyang mới (commerce core — yinyangmasters.com rời Shopify 21/10): chỉ khớp theo email, đổi về cùng
     // dạng hàng shopify_orders để khối dưới dùng chung. Bỏ giỏ bỏ dở/hết hạn (pending, expired).
     if (email) {
-      const { data: core } = await supabase.from('commerce_orders')
+      const { data: core, error: coreError } = await supabase.from('commerce_orders')
         .select('id, order_number, status, fulfillment_state, total_minor, currency, created_at, email')
         .eq('email', email).eq('livemode', true).not('status', 'in', '(pending,expired)')
         .order('created_at', { ascending: false }).limit(5);
+      if (coreError) throw coreError;
       if (core && core.length) {
         const { data: items } = await supabase.from('commerce_order_items')
           .select('order_id, title_snapshot').in('order_id', core.map((o: any) => o.id));

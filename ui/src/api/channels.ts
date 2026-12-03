@@ -133,13 +133,6 @@ export type ConversationLabel = "hot" | "warm" | "cold" | "vip" | "spam";
 /** Trạng thái kiểm duyệt hội thoại: spam (bot im, ẩn khỏi Hộp thư) · blocked (bỏ qua hẳn tin mới) · null = bình thường. */
 export type ModerationKind = "spam" | "blocked";
 
-export interface CostSummary {
-  today: { cost: number; tokens_in: number; tokens_out: number; replies: number };
-  week: { cost: number; tokens_in: number; tokens_out: number; replies: number };
-  month: { cost: number; tokens_in: number; tokens_out: number; replies: number };
-  avg_cost_per_reply: number;
-}
-
 export interface ActivityLogEntry {
   id: string;
   channel_name: string;
@@ -343,19 +336,6 @@ export const channelsApi = {
 
   restoreConversation: (key: string) =>
     api.post(`/channels/conversations/${encodeURIComponent(key)}/restore`, {}),
-
-  // --- Phase 0: Session control ---
-  getCostSummary: () =>
-    api.get<CostSummary>("/channels/sessions/cost-summary"),
-
-  restartSession: (id: string) =>
-    api.post<{ success: boolean; message: string }>(`/channels/sessions/${id}/restart`, {}),
-
-  pauseSession: (id: string) =>
-    api.post<{ success: boolean; message: string }>(`/channels/sessions/${id}/pause`, {}),
-
-  resumeSession: (id: string) =>
-    api.post<{ success: boolean; message: string }>(`/channels/sessions/${id}/resume`, {}),
 
   getActivityLog: (params?: { channel?: string; agent?: string; status?: string; limit?: number }) => {
     const qs = new URLSearchParams();

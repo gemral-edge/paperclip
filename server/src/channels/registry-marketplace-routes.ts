@@ -409,7 +409,7 @@ router.get('/training/enrollments', async (_req, res) => {
     const { data, error } = await supabase
       .from('training_enrollments')
       .select('*')
-      .order('created_at', { ascending: false })
+      .order('enrolled_at', { ascending: false })
       .limit(500);
     if (error) throw error;
     res.json(data || []);
@@ -709,17 +709,13 @@ router.post('/scripts/:id/execute', async (req, res) => {
     // Look up script row
     const { data: script, error } = await supabase
       .from('script_registry')
-      .select('id, name, language, disk_path, script_root, file_name')
+      .select('id, name, language, disk_path')
       .eq('id', req.params.id)
       .maybeSingle();
     if (error) throw error;
     if (!script) return res.status(404).json({ error: 'Script không tồn tại trong script_registry' });
 
-    const fullPath = script.disk_path ||
-      (script.script_root && script.file_name ? `${script.script_root}/${script.file_name}` : null);
-    if (!fullPath) return res.status(400).json({ error: 'Script không có disk_path hoặc script_root+file_name' });
-
-    const safe = safeResolveAbsolute(fullPath);
+    const safe = safeResolveAbsolute(script.disk_path);
     if (!safe) return res.status(403).json({ error: 'Script path không nằm trong whitelist' });
 
     const fs = await import('node:fs');
@@ -772,16 +768,14 @@ router.post('/scripts/:id/execute', async (req, res) => {
 
     child.on('close', (code) => {
       clearTimeout(timer);
-      // Update last_run_* on script row (if those columns exist)
       supabase
         .from('script_registry')
         .update({
           last_run_at: new Date().toISOString(),
           last_run_status: code === 0 ? 'success' : 'failed',
-          last_run_exit_code: code,
         })
         .eq('id', req.params.id)
-        .then(() => {});
+        .then(({ error: runErr }) => { if (runErr) console.error('[script_registry] last_run update failed:', runErr.message); });
 
       res.json({
         ok: code === 0,

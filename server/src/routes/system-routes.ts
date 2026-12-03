@@ -37,13 +37,9 @@ router.get('/crons', async (_req, res) => {
 // GET /api/system/status — system overview
 router.get('/status', async (_req, res) => {
   try {
-    const [
-      { count: edgeFunctions },
-      { count: activeAgents },
-    ] = await Promise.all([
-      supabase.from('edge_function_logs').select('*', { count: 'exact', head: true }),
-      supabase.from('paperclip_agents').select('*', { count: 'exact', head: true }).eq('status', 'active'),
-    ]);
+    const { count: activeAgents, error } = await supabase
+      .from('paperclip_agents').select('*', { count: 'exact', head: true }).eq('enabled', true);
+    if (error) throw error;
 
     res.json({
       uptime: process.uptime(),

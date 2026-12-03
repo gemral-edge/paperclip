@@ -67,8 +67,6 @@ export const opsApi = {
   rejectAffiliate: (id: string, reason: string) => fetchJSON<any>(`${BASE}/affiliate/${id}/reject`, { method: 'POST', body: JSON.stringify({ reason }) }),
   updateAffiliateTier: (id: string, tier: string) => fetchJSON<any>(`${BASE}/affiliate/${id}/tier`, { method: 'PUT', body: JSON.stringify({ tier }) }),
   updateAffiliateStatus: (id: string, active: boolean) => fetchJSON<any>(`${BASE}/affiliate/${id}/status`, { method: 'PUT', body: JSON.stringify({ is_active: active }) }),
-  payCommission: (id: string) => fetchJSON<any>(`${BASE}/affiliate/${id}/pay-commission`, { method: 'POST' }),
-  getCommissionDetails: (id: string) => fetchJSON<any[]>(`${BASE}/affiliate/${id}/commission`),
 
   // ── Scanner ──
   getScannerStats: () => fetchJSON<any>(`${BASE}/scanner/stats`),

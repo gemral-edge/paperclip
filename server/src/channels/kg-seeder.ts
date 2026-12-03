@@ -165,27 +165,7 @@ export async function seedKnowledgeGraph(): Promise<SeedResult> {
     console.log(`[KG Seed] ${channels.length} channels seeded`);
   }
 
-  // ── 4. CRM Contacts (from crm_contacts) ──
-  const { data: contacts } = await supabase
-    .from('crm_contacts')
-    .select('id, name, stage, channel')
-    .limit(200);
-
-  if (contacts) {
-    for (const c of contacts) {
-      const id = await upsertEntity(
-        `customer:${c.id}`,
-        'customer',
-        c.name || 'Khách chưa rõ tên',
-        null,
-        { stage: c.stage, channel: c.channel },
-      );
-      if (id) result.entities_upserted++;
-    }
-    console.log(`[KG Seed] ${contacts.length} customers seeded`);
-  }
-
-  // ── 5. Concept entities (hardcoded) ──
+  // ── 4. Concept entities (hardcoded) ──
   const concepts = [
     { ext: 'concept:gemral-ecosystem', name: 'Gemral Ecosystem', type: 'organization' as const },
     { ext: 'concept:gem-frequency', name: 'GEM Frequency Method', type: 'concept' as const },

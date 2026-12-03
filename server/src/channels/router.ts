@@ -2350,15 +2350,16 @@ async function parseMediaMarkers(
         try {
           const { data, error } = await supabase
             .from('marketing_assets')
-            .select('id, title, description, file_path, type')
+            .select('id, title, description, filename, full_path, mime_type')
             .eq('id', id)
-            .single();
+            .maybeSingle();
 
-          if (data && !error && data.file_path) {
+          if (error) console.error(`[Router/media] marketing_assets ${id}:`, error.message);
+          if (data) {
             mediaFiles = [{
-              path: pathJoin(PROJECT_ROOT, data.file_path),
-              mimeType: data.type === 'video' ? 'video/mp4' : (data.type === 'document' ? 'application/pdf' : 'image/jpeg'),
-              filename: data.file_path.split('/').pop() || 'media',
+              path: data.full_path,
+              mimeType: data.mime_type || 'application/octet-stream',
+              filename: data.filename,
               caption: [data.title, data.description].filter(Boolean).join('\n'),
             }];
           }

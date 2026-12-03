@@ -42,39 +42,6 @@ router.get('/sessions', async (req, res) => {
   res.json(data || []);
 });
 
-// ── Phase 0: Session cost summary (MUST be before :sessionKey) ──
-router.get('/sessions/cost-summary', async (_req, res) => {
-  const now = new Date();
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
-  const weekStart = new Date(now.getTime() - 7 * 86400000).toISOString();
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
-
-  const fetchPeriod = async (since: string) => {
-    const { data } = await supabase
-      .from('agent_sessions')
-      .select('total_cost, tokens_in, tokens_out, reply_count')
-      .gte('created_at', since);
-    const rows = data || [];
-    return {
-      cost: rows.reduce((s, r) => s + (r.total_cost || 0), 0),
-      tokens_in: rows.reduce((s, r) => s + (r.tokens_in || 0), 0),
-      tokens_out: rows.reduce((s, r) => s + (r.tokens_out || 0), 0),
-      replies: rows.reduce((s, r) => s + (r.reply_count || 0), 0),
-    };
-  };
-
-  const [today, week, month] = await Promise.all([
-    fetchPeriod(todayStart),
-    fetchPeriod(weekStart),
-    fetchPeriod(monthStart),
-  ]);
-
-  res.json({
-    today, week, month,
-    avg_cost_per_reply: today.replies > 0 ? today.cost / today.replies : 0,
-  });
-});
-
 /**
  * GET /api/channels/sessions/:sessionKey
  * Get a single session by session_key.
@@ -448,36 +415,6 @@ router.get('/instances', async (_req, res) => {
   }
 
   res.json((data || []).map(withoutCredentials));
-});
-
-// ── Phase 0: Restart agent session ──
-router.post('/sessions/:id/restart', async (req, res) => {
-  const { id } = req.params;
-  // Kill existing session
-  await supabase.from('agent_sessions').update({
-    status: 'stopped',
-    ended_at: new Date().toISOString(),
-  }).eq('id', id);
-
-  res.json({ success: true, message: 'Đã khởi động lại agent. Session mới sẽ tạo khi có tin nhắn.' });
-});
-
-// ── Phase 0: Pause agent session ──
-router.post('/sessions/:id/pause', async (req, res) => {
-  const { id } = req.params;
-  await supabase.from('agent_sessions').update({
-    status: 'paused',
-  }).eq('id', id);
-  res.json({ success: true, message: 'Đã tạm dừng agent. Tin nhắn mới sẽ được queue.' });
-});
-
-// ── Phase 0: Resume agent session ──
-router.post('/sessions/:id/resume', async (req, res) => {
-  const { id } = req.params;
-  await supabase.from('agent_sessions').update({
-    status: 'running',
-  }).eq('id', id);
-  res.json({ success: true, message: 'Đã kích hoạt lại agent.' });
 });
 
 // ── Phase 0: Activity log with skip_reason ──

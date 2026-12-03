@@ -80,7 +80,6 @@ export async function signUp(
           full_name: fullName,
           role: "viewer" as const,
           avatar_url: null,
-          preferences: null,
         },
         { onConflict: "id" }
       ) ?? { error: null };

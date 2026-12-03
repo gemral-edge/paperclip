@@ -38,7 +38,7 @@ const WEEKDAY_MAP = {
 };
 
 function genId() {
-  return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  return crypto.randomUUID(); // also the row id in cc_planner_items
 }
 
 // ─── Date helpers ───────────────────────────────────────
@@ -379,7 +379,7 @@ export default function ContentPlannerSidebar({
     setShowAddForm(false);
     // Persist to Supabase
     await plannerService.create({
-      scheduled_date: selectedDate, time_slot: addTime, content_type: addType,
+      id: tempId, scheduled_date: selectedDate, time_slot: addTime, content_type: addType,
       title, brief, source: 'manual',
     });
     setSaving(false);
@@ -460,6 +460,7 @@ export default function ContentPlannerSidebar({
         totalItems += items.length;
         for (const item of items) {
           dbInserts.push({
+            id: item.id,
             scheduled_date: date,
             time_slot: item.time || '',
             content_type: item.type || 'other',

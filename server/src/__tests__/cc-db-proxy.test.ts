@@ -2,11 +2,12 @@ import { describe, it, expect } from 'vitest';
 import { checkCcDbRequest } from '../channels/cc-db-proxy.js';
 
 describe('cc-db-proxy checkCcDbRequest (GEM-1069)', () => {
-  it('cho phép đọc/ghi 2 bảng allowlist', () => {
+  it('cho phép đọc/ghi các bảng allowlist', () => {
     expect(checkCcDbRequest('GET', 'cc_email_sends', 'select=*&campaign_id=eq.1').ok).toBe(true);
     expect(checkCcDbRequest('HEAD', 'cc_email_sends', 'select=*').ok).toBe(true);
     expect(checkCcDbRequest('POST', 'cc_generation_jobs', 'select=*').ok).toBe(true);
     expect(checkCcDbRequest('PATCH', 'cc_generation_jobs', 'id=eq.abc').ok).toBe(true);
+    expect(checkCcDbRequest('POST', 'cc_planner_items', 'select=*').ok).toBe(true);
     expect(checkCcDbRequest('DELETE', 'cc_email_sends', 'campaign_id=eq.1&status=eq.pending').ok).toBe(true);
   });
 

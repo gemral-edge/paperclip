@@ -542,7 +542,7 @@ export async function handleKgLookupEntity(
     return { ok: false, summary: 'Thiếu id hoặc name.', error: 'missing_input' };
   }
 
-  let q = ctx.supabase.from('kg_entities').select('id, name, entity_type, description, properties').limit(5);
+  let q = ctx.supabase.from('kg_entities').select('id, name, entity_type, description, metadata').limit(5);
   if (id) q = q.eq('id', id);
   else if (name) q = q.ilike('name', `%${name}%`);
   if (type) q = q.eq('entity_type', type);
@@ -570,7 +570,7 @@ export async function handleKgTraverse(
 
   const { data: relations, error } = await ctx.supabase
     .from('kg_relations')
-    .select('source_entity_id, target_entity_id, relation_type, properties')
+    .select('source_entity_id, target_entity_id, relation_type, metadata')
     .or(`source_entity_id.eq.${entityId},target_entity_id.eq.${entityId}`)
     .limit(50);
 

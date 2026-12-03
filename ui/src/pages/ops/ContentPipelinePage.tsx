@@ -66,7 +66,7 @@ function tabKeysToTabs(keys: TabKey[]): Tab[] {
 
 export function ContentPipelinePage() {
   const confirm = useConfirm();
-  // ── Persistent order via useUIOrder (localStorage cache + Supabase SSOT) ──
+  // ── Persistent order via useUIOrder (localStorage) ──
   const DEFAULT_TAB_KEYS = DEFAULT_TABS.map((t) => t.key) as TabKey[];
   const [tabKeys, setTabKeys] = useUIOrder<TabKey>('pipeline.tabs.v1', DEFAULT_TAB_KEYS);
   const tabs = tabKeysToTabs(tabKeys);

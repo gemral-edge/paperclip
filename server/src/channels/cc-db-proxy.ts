@@ -8,13 +8,13 @@
 // (`supabase.from('cc_email_sends').select(...)`) không phải sửa. Có proxy rồi mới DROP policy anon.
 //
 // Giới hạn cố ý (proxy chỉ là cầu, KHÔNG là service_role mở toang):
-//  - allowlist 2 bảng · method GET/HEAD/POST/PATCH/DELETE;
+//  - allowlist 3 bảng · method GET/HEAD/POST/PATCH/DELETE;
 //  - chặn embed (`select=...(...)`) — service_role qua FK sẽ đọc lan sang bảng khác;
 //  - PATCH/DELETE bắt buộc có bộ lọc (không sửa/xoá cả bảng);
 //  - chỉ chuyển tiếp header PostgREST cần thiết; header apikey/Authorization anon của trình duyệt bị bỏ.
 import { Router, type Request, type Response } from 'express';
 
-export const CC_DB_PROXY_TABLES: ReadonlySet<string> = new Set(['cc_email_sends', 'cc_generation_jobs']);
+export const CC_DB_PROXY_TABLES: ReadonlySet<string> = new Set(['cc_email_sends', 'cc_generation_jobs', 'cc_planner_items']);
 const ALLOWED_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'POST', 'PATCH', 'DELETE']);
 const FORWARD_REQ_HEADERS = ['accept', 'content-type', 'prefer', 'range', 'range-unit'];
 const FORWARD_RES_HEADERS = ['content-type', 'content-range', 'preference-applied', 'location'];
