@@ -382,6 +382,120 @@ export function isAntigravityCleanExitProse(reply: string | null | undefined): b
 // reasoning) but produced NO closing prose PLANNER_RESPONSE.content — common for
 // heartbeat WORK runs that end on a tool action. Returns "" when there is nothing
 // meaningful to report, so a genuinely empty run still surfaces as a failure.
+export interface AntigravityStepsProgress {
+  hasSteps: boolean;
+  total: number;
+  done: number;
+  inProgress: number;
+  pending: number;
+  skipped: number;
+  failed: number;
+  unfinished: number;
+  unfinishedTitles: string[];
+}
+
+function parseUpdateStepsPayload(input: unknown): Array<{ status: string; title: string }> | null {
+  let root: unknown = input;
+  if (typeof root === "string") {
+    try {
+      root = JSON.parse(root);
+    } catch {
+      return null;
+    }
+  }
+  let rawSteps: unknown = null;
+  if (Array.isArray(root)) {
+    rawSteps = root;
+  } else if (root && typeof root === "object") {
+    rawSteps = (root as Record<string, unknown>).steps;
+  }
+  if (typeof rawSteps === "string") {
+    try {
+      rawSteps = JSON.parse(rawSteps);
+    } catch {
+      return null;
+    }
+  }
+  if (!Array.isArray(rawSteps)) return null;
+  if (rawSteps.length === 0) return [];
+  const parsed: Array<{ status: string; title: string }> = [];
+  for (const item of rawSteps) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const rec = item as Record<string, unknown>;
+    if (typeof rec.status !== "string" || rec.status.trim().length === 0) continue;
+    parsed.push({
+      status: rec.status.trim().toLowerCase(),
+      title: typeof rec.title === "string" ? rec.title.trim() : "",
+    });
+  }
+  return parsed.length > 0 ? parsed : null;
+}
+
+export function getAntigravityLastStepsProgress(
+  entries: AntigravityNormEntry[] | null | undefined,
+): AntigravityStepsProgress {
+  let lastSteps: Array<{ status: string; title: string }> | null = null;
+  for (const e of entries ?? []) {
+    if (e.agyKind !== "tool_call") continue;
+    if ((e.name ?? "").trim().toLowerCase() !== "update_steps") continue;
+    const parsed = parseUpdateStepsPayload(e.input);
+    if (parsed !== null) lastSteps = parsed;
+  }
+  if (lastSteps === null) {
+    return {
+      hasSteps: false,
+      total: 0,
+      done: 0,
+      inProgress: 0,
+      pending: 0,
+      skipped: 0,
+      failed: 0,
+      unfinished: 0,
+      unfinishedTitles: [],
+    };
+  }
+  let done = 0;
+  let inProgress = 0;
+  let pending = 0;
+  let skipped = 0;
+  let failed = 0;
+  const unfinishedTitles: string[] = [];
+  for (const st of lastSteps) {
+    if (st.status === "done") done++;
+    else if (st.status === "in_progress") {
+      inProgress++;
+      if (st.title) unfinishedTitles.push(st.title);
+    } else if (st.status === "pending") {
+      pending++;
+      if (st.title) unfinishedTitles.push(st.title);
+    } else if (st.status === "skipped") skipped++;
+    else if (st.status === "failed") failed++;
+  }
+  return {
+    hasSteps: true,
+    total: lastSteps.length,
+    done,
+    inProgress,
+    pending,
+    skipped,
+    failed,
+    unfinished: inProgress + pending,
+    unfinishedTitles,
+  };
+}
+
+export function hasAntigravityUnfinishedSteps(entries: AntigravityNormEntry[] | null | undefined): boolean {
+  return getAntigravityLastStepsProgress(entries).unfinished > 0;
+}
+
+export function isAntigravityNoProseUnfinishedSteps(input: {
+  proseReply: string | null | undefined;
+  entries: AntigravityNormEntry[] | null | undefined;
+}): boolean {
+  if (typeof input.proseReply === "string" && input.proseReply.trim().length > 0) return false;
+  return hasAntigravityUnfinishedSteps(input.entries);
+}
+
 export function summarizeAntigravityWork(entries: AntigravityNormEntry[]): string {
   if (!entries || entries.length === 0) return "";
   const toolCounts = new Map<string, number>();
@@ -396,6 +510,11 @@ export function summarizeAntigravityWork(entries: AntigravityNormEntry[]): strin
   }
   const tally = [...toolCounts.entries()].map(([name, count]) => `${name} ×${count}`).join(", ");
   if (!tally && !lastThinking) return "";
+  const stepsProgress = getAntigravityLastStepsProgress(entries);
+  if (stepsProgress.unfinished > 0) {
+    const actionPart = tally ? ` Hành động: ${tally}.` : "";
+    return `⚠️ agy dừng giữa kế hoạch (không có tóm tắt prose; còn ${stepsProgress.inProgress} bước đang làm, ${stepsProgress.pending} bước chưa làm / ${stepsProgress.total} bước).${actionPart}`;
+  }
   const head = tally
     ? `⚙️ agy đã hoàn thành phiên làm việc (không có tóm tắt prose). Hành động: ${tally}.`
     : `⚙️ agy đã chạy nhưng chỉ suy luận, chưa thực thi hành động nào.`;
@@ -854,6 +973,7 @@ export async function inspectAntigravityRunState(
   lastEntryKind: AntigravityNormEntry["agyKind"] | null;
   lastActivityMs: number | null;
   reply: string;
+  unfinishedStepsCount: number;
 }> {
   try {
     const res = await findAntigravityRunByTurnMarker(turnMarker, {
@@ -864,7 +984,7 @@ export async function inspectAntigravityRunState(
       knownBrainId: opts.knownBrainId || undefined,
     });
     if (!res.found) {
-      return { found: false, brainId: "", lastEntryKind: null, lastActivityMs: null, reply: "" };
+      return { found: false, brainId: "", lastEntryKind: null, lastActivityMs: null, reply: "", unfinishedStepsCount: 0 };
     }
     let lastActivityMs: number | null = null;
     if (res.brainId) {
@@ -882,8 +1002,9 @@ export async function inspectAntigravityRunState(
       lastEntryKind: last?.agyKind ?? null,
       lastActivityMs,
       reply: res.reply,
+      unfinishedStepsCount: getAntigravityLastStepsProgress(res.entries).unfinished,
     };
   } catch {
-    return { found: false, brainId: "", lastEntryKind: null, lastActivityMs: null, reply: "" };
+    return { found: false, brainId: "", lastEntryKind: null, lastActivityMs: null, reply: "", unfinishedStepsCount: 0 };
   }
 }

@@ -142,6 +142,49 @@ describe("decideDetachedAntigravityReap (GEM-2887)", () => {
       }).action,
     ).toBe("reap_stale");
   });
+
+  it("GEM-3304: không lời kết + unfinishedStepsCount > 0 -> keep nếu <60m, reap_unfinished nếu >=60m; có lời kết vẫn reap_succeeded", () => {
+    expect(
+      decideDetachedAntigravityReap({
+        adapterType: "antigravity_local",
+        detachedAtMs: T0,
+        nowMs: T0 + DETACHED_AGY_IDLE_AFTER_ANSWER_MS,
+        transcriptFound: true,
+        lastEntryKind: "tool_call",
+        lastActivityMs: T0,
+        reply: "",
+        unfinishedStepsCount: 6,
+      }),
+    ).toEqual({ action: "keep" });
+
+    const reap = decideDetachedAntigravityReap({
+      adapterType: "antigravity_local",
+      detachedAtMs: T0,
+      nowMs: T0 + DETACHED_AGY_HARD_STALE_MS,
+      transcriptFound: true,
+      lastEntryKind: "tool_call",
+      lastActivityMs: T0,
+      reply: "",
+      unfinishedStepsCount: 6,
+    });
+    expect(reap.action).toBe("reap_unfinished");
+    if (reap.action === "reap_unfinished") {
+      expect(reap.reason).toContain("6 unfinished step(s)");
+    }
+
+    expect(
+      decideDetachedAntigravityReap({
+        adapterType: "antigravity_local",
+        detachedAtMs: T0,
+        nowMs: T0 + DETACHED_AGY_IDLE_AFTER_ANSWER_MS,
+        transcriptFound: true,
+        lastEntryKind: "assistant",
+        lastActivityMs: T0,
+        reply: "Hoàn tất kiểm tra rồi ạ.",
+        unfinishedStepsCount: 2,
+      }),
+    ).toEqual({ action: "reap_succeeded", reply: "Hoàn tất kiểm tra rồi ạ." });
+  });
 });
 
 describe("isTransientDbInfraError & source wiring (GEM-2887)", () => {
@@ -161,6 +204,7 @@ describe("isTransientDbInfraError & source wiring (GEM-2887)", () => {
     const hbSrc = readFileSync(resolve(__dirname, "../services/heartbeat.ts"), "utf8");
     expect(execSrc).toMatch(/errorCode = "antigravity_invalid_request";[\s\S]{0,250}clearSession = true;/);
     expect(hbSrc).toMatch(/decideDetachedAntigravityReap\(/);
+    expect(hbSrc).toMatch(/unfinishedStepsCount:\s*inspected\.unfinishedStepsCount/);
     expect(hbSrc).toMatch(/killProcessTree\(run\.processPid/);
     expect(hbSrc).toMatch(/isTransientDbInfraError\(message\)/);
   });

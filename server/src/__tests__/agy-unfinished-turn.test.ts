@@ -1,9 +1,15 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   countAntigravityActionCalls,
   countAntigravityMutationCalls,
+  getAntigravityLastStepsProgress,
+  hasAntigravityUnfinishedSteps,
+  isAntigravityNoProseUnfinishedSteps,
   isAntigravityUnfinishedPromise,
   isAntigravityWaitPromise,
+  summarizeAntigravityWork,
 } from "@paperclipai/adapter-antigravity-local/server";
 import { planQuotaRetry, TRANSIENT_RETRY_ERROR_CODES } from "../services/quota-retry.js";
 
@@ -95,5 +101,115 @@ describe("antigravity_unfinished_turn — câu chờ lệnh nền (GEM-2381)", (
     expect(isAntigravityWaitPromise("Dừng khi lệnh chưa chạy là đúng thiết kế, kết quả đã ghi ở trên ạ.")).toBe(false);
     expect(isAntigravityWaitPromise("")).toBe(false);
     expect(isAntigravityWaitPromise(null)).toBe(false);
+  });
+});
+
+// GEM-3304 — lượt agy dừng giữa kế hoạch, không có lời kết prose, update_steps cuối còn in_progress/pending.
+describe("antigravity_unfinished_turn — không lời kết + update_steps còn dở (GEM-3304)", () => {
+  const stepsA8aa8cef = JSON.stringify([
+    { status: "done", title: "Checkout GEM-3278 và khoá SPEC-LOCK" },
+    { status: "done", title: "Mở rộng fund_accounts_io.py (CAS + W1-W4 + selftest)" },
+    { status: "in_progress", title: "Chuyển fund_partner_mail.py sang CAS" },
+    { status: "pending", title: "Chuyển fund_inquiry_ops.py sang CAS" },
+    { status: "pending", title: "Chuyển autonomous_kpi_scout.py sang CAS 2 pha" },
+    { status: "pending", title: "Gia cố §6.5, evolution-log và MEMORY.md" },
+    { status: "pending", title: "Chạy toàn bộ verify và rà tay thủ công" },
+    { status: "pending", title: "Commit atomic, push và đóng vé GEM-3278" },
+  ]);
+
+  const steps0cb0940b = JSON.stringify([
+    { status: "in_progress", title: "Checkout GEM-2956 và khóa SPEC-LOCK" },
+    { status: "pending", title: "Sửa command-antigravity và auto-skill v2.9.2" },
+    { status: "pending", title: "Sửa edge-physical-feed qua db_ticker()" },
+    { status: "pending", title: "Sửa pinterest-pipeline PB22 và selftest" },
+    { status: "pending", title: "Kiểm tra và gia cố yinyang-keywords-seo K6" },
+    { status: "pending", title: "Rà tay và chạy toàn bộ verify SAU gia cố" },
+    { status: "pending", title: "Commit pathspec và đẩy qua push_via_worktree" },
+    { status: "pending", title: "Ghi state, memory và đóng GEM-2956" },
+  ]);
+
+  it("không lời kết + còn bước dở (a8aa8cef & 0cb0940b) -> lỗi và summary không nói 'đã hoàn thành'", () => {
+    const entriesA8 = [
+      tc("read_file"),
+      { agyKind: "tool_call" as const, name: "update_steps", input: { steps: stepsA8aa8cef } },
+      tc("edit_file"),
+    ];
+    expect(hasAntigravityUnfinishedSteps(entriesA8)).toBe(true);
+    expect(isAntigravityNoProseUnfinishedSteps({ proseReply: "", entries: entriesA8 })).toBe(true);
+    const pA8 = getAntigravityLastStepsProgress(entriesA8);
+    expect(pA8).toMatchObject({ hasSteps: true, total: 8, done: 2, inProgress: 1, pending: 5, unfinished: 6 });
+    const summaryA8 = summarizeAntigravityWork(entriesA8);
+    expect(summaryA8).not.toContain("đã hoàn thành");
+    expect(summaryA8).toContain("1 bước đang làm");
+    expect(summaryA8).toContain("5 bước chưa làm");
+
+    const entries0c = [
+      { agyKind: "tool_call" as const, name: "update_steps", input: { steps: steps0cb0940b } },
+      tc("write_file"),
+    ];
+    expect(isAntigravityNoProseUnfinishedSteps({ proseReply: null, entries: entries0c })).toBe(true);
+    expect(summarizeAntigravityWork(entries0c)).not.toContain("đã hoàn thành");
+
+    // Hỗ trợ cả dạng input.steps là mảng JS trực tiếp
+    const entriesArr = [
+      {
+        agyKind: "tool_call" as const,
+        name: "update_steps",
+        input: { steps: [{ status: "done", title: "B1" }, { status: "pending", title: "B2" }] },
+      },
+    ];
+    expect(isAntigravityNoProseUnfinishedSteps({ proseReply: "", entries: entriesArr })).toBe(true);
+  });
+
+  it("không lời kết + mọi bước xong -> thành công và giữ 'đã hoàn thành'", () => {
+    const entries = [
+      { agyKind: "tool_call" as const, name: "update_steps", input: { steps: stepsA8aa8cef } },
+      tc("edit_file"),
+      {
+        agyKind: "tool_call" as const,
+        name: "update_steps",
+        input: {
+          steps: JSON.stringify([
+            { status: "done", title: "B1" },
+            { status: "skipped", title: "B2" },
+            { status: "failed", title: "B3" },
+          ]),
+        },
+      },
+    ];
+    expect(hasAntigravityUnfinishedSteps(entries)).toBe(false);
+    expect(isAntigravityNoProseUnfinishedSteps({ proseReply: "", entries })).toBe(false);
+    expect(summarizeAntigravityWork(entries)).toContain("đã hoàn thành");
+  });
+
+  it("không lời kết + không dùng update_steps -> giữ hành vi cũ", () => {
+    const entries = [tc("read_file"), tc("edit_file")];
+    expect(getAntigravityLastStepsProgress(entries).hasSteps).toBe(false);
+    expect(isAntigravityNoProseUnfinishedSteps({ proseReply: "", entries })).toBe(false);
+    expect(summarizeAntigravityWork(entries)).toContain("đã hoàn thành");
+  });
+
+  it("có lời kết prose + update_steps còn dở -> không bắt oan", () => {
+    const entries = [{ agyKind: "tool_call" as const, name: "update_steps", input: { steps: stepsA8aa8cef } }];
+    expect(isAntigravityNoProseUnfinishedSteps({ proseReply: "Đã hoàn tất xử lý và báo cáo ạ.", entries })).toBe(false);
+  });
+
+  it("update_steps JSON hỏng / mảng rỗng -> không throw và không ghi đè state hợp lệ trước đó", () => {
+    const entries = [
+      { agyKind: "tool_call" as const, name: "update_steps", input: { steps: stepsA8aa8cef } },
+      { agyKind: "tool_call" as const, name: "update_steps", input: { steps: "{bad json" } },
+    ];
+    expect(hasAntigravityUnfinishedSteps(entries)).toBe(true);
+
+    const emptyEntries = [{ agyKind: "tool_call" as const, name: "update_steps", input: { steps: "[]" } }];
+    expect(hasAntigravityUnfinishedSteps(emptyEntries)).toBe(false);
+  });
+
+  it("execute.ts nối nhánh isAntigravityNoProseUnfinishedSteps -> antigravity_unfinished_turn", () => {
+    const execSrc = readFileSync(
+      resolve(__dirname, "../../..", "packages/adapters/antigravity-local/src/server/execute.ts"),
+      "utf8",
+    );
+    expect(execSrc).toMatch(/isAntigravityNoProseUnfinishedSteps\(\{\s*proseReply,\s*entries:\s*detected\.entries\s*\}\)/);
   });
 });

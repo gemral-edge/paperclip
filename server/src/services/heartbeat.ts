@@ -112,7 +112,7 @@ export const DETACHED_AGY_HARD_STALE_MS = 60 * 60_000;
 export type DetachedAntigravityReapDecision =
   | { action: "keep" }
   | { action: "reap_succeeded"; reply: string }
-  | { action: "reap_unfinished"; reply: string }
+  | { action: "reap_unfinished"; reply: string; reason?: string }
   | { action: "reap_stale"; reason: string };
 
 export function decideDetachedAntigravityReap(input: {
@@ -123,22 +123,21 @@ export function decideDetachedAntigravityReap(input: {
   lastEntryKind: string | null;
   lastActivityMs: number | null;
   reply: string;
+  unfinishedStepsCount?: number;
 }): DetachedAntigravityReapDecision {
   if (input.adapterType !== "antigravity_local") return { action: "keep" };
   if (input.detachedAtMs == null || !Number.isFinite(input.detachedAtMs)) return { action: "keep" };
   const detachedAgeMs = input.nowMs - input.detachedAtMs;
   if (detachedAgeMs < DETACHED_AGY_IDLE_AFTER_ANSWER_MS) return { action: "keep" };
 
-  if (input.transcriptFound && input.lastEntryKind === "assistant") {
+  if (input.transcriptFound && input.lastEntryKind === "assistant" && input.reply.trim()) {
     const refMs = input.lastActivityMs ?? input.detachedAtMs;
     if (input.nowMs - refMs >= DETACHED_AGY_IDLE_AFTER_ANSWER_MS) {
       const reply = input.reply.trim();
-      if (reply && isAntigravityWaitPromise(reply)) {
+      if (isAntigravityWaitPromise(reply)) {
         return { action: "reap_unfinished", reply };
       }
-      if (reply) {
-        return { action: "reap_succeeded", reply };
-      }
+      return { action: "reap_succeeded", reply };
     }
     return { action: "keep" };
   }
@@ -148,6 +147,13 @@ export function decideDetachedAntigravityReap(input: {
       ? Math.max(input.detachedAtMs, input.lastActivityMs)
       : input.detachedAtMs;
   if (input.nowMs - staleRefMs >= DETACHED_AGY_HARD_STALE_MS) {
+    if (input.transcriptFound && !input.reply.trim() && (input.unfinishedStepsCount ?? 0) > 0) {
+      return {
+        action: "reap_unfinished",
+        reply: "",
+        reason: `Detached antigravity run stopped mid-plan with no closing prose (${input.unfinishedStepsCount} unfinished step(s)) and no transcript activity for >=60m after server restart`,
+      };
+    }
     return {
       action: "reap_stale",
       reason: input.transcriptFound
@@ -2815,6 +2821,7 @@ export function heartbeatService(db: Db) {
               lastEntryKind: inspected.lastEntryKind,
               lastActivityMs: inspected.lastActivityMs,
               reply: inspected.reply,
+              unfinishedStepsCount: inspected.unfinishedStepsCount,
             });
             if (decision.action !== "keep") {
               killProcessTree(run.processPid, "SIGTERM");
@@ -2854,7 +2861,9 @@ export function heartbeatService(db: Db) {
                 continue;
               }
               if (decision.action === "reap_unfinished") {
-                const unfinishedMsg = `Detached antigravity run ended on background-wait promise after server restart -- terminated pid ${run.processPid}`;
+                const unfinishedMsg = decision.reason
+                  ? `${decision.reason} -- terminated pid ${run.processPid}`
+                  : `Detached antigravity run ended on background-wait promise after server restart -- terminated pid ${run.processPid}`;
                 const reapedRun = await setRunStatus(
                   run.id,
                   "failed",

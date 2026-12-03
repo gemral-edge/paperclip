@@ -50,6 +50,8 @@ import {
   countAntigravityMutationCalls,
   isAntigravityUnfinishedPromise,
   isAntigravityWaitPromise,
+  getAntigravityLastStepsProgress,
+  isAntigravityNoProseUnfinishedSteps,
   detectAntigravityModelNotAvailable,
   detectAntigravityAccountDisabled,
   detectAntigravityInvalidRequest,
@@ -1237,7 +1239,8 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     // misreported as an empty-reply failure. Only a run that matched no brain at all
     // (detected.found === false) is a genuine failure. Lesson: evolution-log/01-paperclip.md.
     const workSummary = detected.found ? summarizeAntigravityWork(detected.entries) : "";
-    const summary = attempt.parsed.summary || detected.reply || workSummary;
+    const proseReply = attempt.parsed.summary || detected.reply;
+    const summary = proseReply || workSummary;
 
     if (detected.found && detected.brainId && detected.brainId !== conversationId) {
       await onLog(
@@ -1373,6 +1376,19 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       errorMessage =
         `agy kết thúc lượt bằng câu tiến độ "đang chạy… sẽ xử lý khi lệnh hoàn tất" — lệnh nền chưa trả, ` +
         `phần việc sau (build/đối chiếu/báo cáo) chưa làm (turnMarker ${turnMarker}).`;
+    } else if (
+      requireToolAction &&
+      detected.found &&
+      isAntigravityNoProseUnfinishedSteps({ proseReply, entries: detected.entries })
+    ) {
+      // GEM-3304 (04/12/2026): lượt agy dừng giữa kế hoạch mà không có lời kết (prose) và
+      // update_steps cuối còn bước in_progress/pending (a8aa8cef GEM-3278, 0cb0940b GEM-2956).
+      // Fail thành antigravity_unfinished_turn để quota-retry chạy lại ngắn, không để vé in_progress bỏ dở.
+      const sp = getAntigravityLastStepsProgress(detected.entries);
+      errorCode = "antigravity_unfinished_turn";
+      errorMessage =
+        `agy dừng giữa kế hoạch mà không có lời kết (update_steps cuối còn ${sp.inProgress} bước đang làm, ` +
+        `${sp.pending} bước chưa làm / ${sp.total} bước) — việc chưa hoàn tất (turnMarker ${turnMarker}).`;
     }
 
     // Persist the REAL brain id (agy's auto-created or resumed id) so the next
