@@ -897,6 +897,12 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         } catch { /* JSON parse fail — skip silent */ }
       }
     } catch { /* spawn fail — skip silent */ }
+  } else if (agentMorningNote) {
+    memoryPrefix =
+      `## 🧠 MEMORY CONTEXT (auto-injected by Paperclip — shared với Claude Code)\n\n` +
+      `Đọc context dưới đây TRƯỚC khi xử lý issue. Đây là cùng memory mà Claude Code dùng.\n\n` +
+      `${formatMorningNoteMemoryBlock(agentMorningNote)}\n\n---\n\n`;
+    memoryFilesLoaded.push(`${agentMorningNote.filePath}#morning-note`);
   }
   // Postgres JSONB không chứa được NUL byte và reject \\uXXXX không hợp lệ —
   // strip cả hai trước khi memoryPrefix chảy vào prompt (claude-mem observation

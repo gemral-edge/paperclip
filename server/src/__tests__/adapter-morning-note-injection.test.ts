@@ -305,4 +305,145 @@ console.log(JSON.stringify({ type: "result", session_id: "cl-s1", result: "ok", 
       await fs.rm(root, { recursive: true, force: true }).catch(() => {});
     }
   }, 30_000);
+
+  it("injects morning note when cwd is provided via workspace context without config.cwd (2-way)", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "paperclip-morning-note-ws-"));
+    const workspace = path.join(root, "workspace");
+    const binDir = path.join(root, "bin");
+    const agentWithNoteDir = path.join(workspace, "agents", "yinyang-blog");
+    const agentNoNoteDir = path.join(workspace, "agents", "plain-agent");
+    const memWithNoteDir = path.join(workspace, "memory", "agents", "yinyang-blog");
+    const memNoNoteDir = path.join(workspace, "memory", "agents", "plain-agent");
+
+    await fs.mkdir(binDir, { recursive: true });
+    await fs.mkdir(agentWithNoteDir, { recursive: true });
+    await fs.mkdir(agentNoNoteDir, { recursive: true });
+    await fs.mkdir(memWithNoteDir, { recursive: true });
+    await fs.mkdir(memNoNoteDir, { recursive: true });
+    await fs.writeFile(path.join(agentWithNoteDir, "AGENTS.md"), "# Yinyang Blog\n", "utf8");
+    await fs.writeFile(path.join(agentNoNoteDir, "AGENTS.md"), "# Plain Agent\n", "utf8");
+    await fs.writeFile(
+      path.join(memWithNoteDir, "MEMORY.md"),
+      [
+        "# Yinyang Blog Memory",
+        "",
+        "## ☀️ Sáng nay nhớ",
+        "- Còn 402 thì không viết bài mới, giữ 2 bài dở T121/T103.",
+        "",
+        "- 2026-10-19: Born từ khuôn — BÀI CŨ KHÔNG ĐƯỢC CHÈN.",
+      ].join("\n"),
+      "utf8",
+    );
+    await fs.writeFile(
+      path.join(memNoNoteDir, "MEMORY.md"),
+      "# Plain Agent Memory\n\n- 2026-10-19: Chỉ có bài cũ.\n",
+      "utf8",
+    );
+
+    const agyCmd = await writeFakeCliCommand(
+      binDir,
+      "agy",
+      `console.log(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "ok" }] } }));
+console.log(JSON.stringify({ type: "result", subtype: "success", session_id: "agy-ws1", result: "ok" }));`,
+    );
+    const geminiCmd = await writeFakeCliCommand(
+      binDir,
+      "gemini",
+      `console.log(JSON.stringify({ type: "system", subtype: "init", session_id: "gem-ws1", model: "gemini-2.5-pro" }));
+console.log(JSON.stringify({ type: "assistant", message: { content: [{ type: "output_text", text: "ok" }] } }));
+console.log(JSON.stringify({ type: "result", subtype: "success", session_id: "gem-ws1", result: "ok" }));`,
+    );
+
+    const runIdsToClean: string[] = [];
+    const baseAgent = { id: "a1", companyId: "c1", name: "Agent", adapterConfig: {} };
+    const baseRuntime = { sessionId: null, sessionParams: null, sessionDisplayId: null, taskKey: null };
+    const wsContext = { paperclipWorkspace: { cwd: workspace, source: "project_primary" } };
+
+    try {
+      let agyWithPrompt = "";
+      let agyWithoutPrompt = "";
+      const agyRunWith = `test-agy-ws-with-${Date.now()}`;
+      const agyRunWithout = `test-agy-ws-without-${Date.now()}`;
+      runIdsToClean.push(agyRunWith, agyRunWithout);
+
+      await executeAgy({
+        runId: agyRunWith,
+        agent: { ...baseAgent, adapterType: "antigravity_local" },
+        runtime: baseRuntime,
+        config: {
+          command: agyCmd,
+          instructionsFilePath: path.join(agentWithNoteDir, "AGENTS.md"),
+          promptTemplate: "Run heartbeat.",
+        },
+        context: wsContext,
+        authToken: "t",
+        onLog: async () => {},
+        onMeta: async (m) => { agyWithPrompt = m.prompt ?? ""; },
+      });
+      const agyPromptFile = await fs.readFile(path.join(os.tmpdir(), `agy_prompt_${agyRunWith}.md`), "utf8");
+      expect(agyPromptFile).toContain("VIỆC PHẢI LÀM TRƯỚC HÔM NAY — Sáng nay nhớ (memory/agents/yinyang-blog/MEMORY.md)");
+      expect(agyPromptFile).toContain("Còn 402 thì không viết bài mới");
+      expect(agyPromptFile).not.toContain("BÀI CŨ KHÔNG ĐƯỢC CHÈN");
+      expect(agyWithPrompt).toContain("Còn 402 thì không viết bài mới");
+
+      await executeAgy({
+        runId: agyRunWithout,
+        agent: { ...baseAgent, adapterType: "antigravity_local" },
+        runtime: baseRuntime,
+        config: {
+          command: agyCmd,
+          instructionsFilePath: path.join(agentNoNoteDir, "AGENTS.md"),
+          promptTemplate: "Run heartbeat.",
+        },
+        context: wsContext,
+        authToken: "t",
+        onLog: async () => {},
+        onMeta: async (m) => { agyWithoutPrompt = m.prompt ?? ""; },
+      });
+      expect(agyWithoutPrompt).not.toContain("VIỆC PHẢI LÀM TRƯỚC HÔM NAY");
+      expect(agyWithoutPrompt).not.toContain("Sáng nay nhớ");
+
+      let gemWithPrompt = "";
+      let gemWithoutPrompt = "";
+      await executeGemini({
+        runId: `test-gem-ws-with-${Date.now()}`,
+        agent: { ...baseAgent, adapterType: "gemini_local" },
+        runtime: baseRuntime,
+        config: {
+          command: geminiCmd,
+          instructionsFilePath: path.join(agentWithNoteDir, "AGENTS.md"),
+          promptTemplate: "Run heartbeat.",
+        },
+        context: wsContext,
+        authToken: "t",
+        onLog: async () => {},
+        onMeta: async (m) => { gemWithPrompt = m.prompt ?? ""; },
+      });
+      expect(gemWithPrompt).toContain("VIỆC PHẢI LÀM TRƯỚC HÔM NAY — Sáng nay nhớ (memory/agents/yinyang-blog/MEMORY.md)");
+      expect(gemWithPrompt).toContain("Còn 402 thì không viết bài mới");
+      expect(gemWithPrompt).not.toContain("BÀI CŨ KHÔNG ĐƯỢC CHÈN");
+
+      await executeGemini({
+        runId: `test-gem-ws-without-${Date.now()}`,
+        agent: { ...baseAgent, adapterType: "gemini_local" },
+        runtime: baseRuntime,
+        config: {
+          command: geminiCmd,
+          instructionsFilePath: path.join(agentNoNoteDir, "AGENTS.md"),
+          promptTemplate: "Run heartbeat.",
+        },
+        context: wsContext,
+        authToken: "t",
+        onLog: async () => {},
+        onMeta: async (m) => { gemWithoutPrompt = m.prompt ?? ""; },
+      });
+      expect(gemWithoutPrompt).not.toContain("VIỆC PHẢI LÀM TRƯỚC HÔM NAY");
+      expect(gemWithoutPrompt).not.toContain("Sáng nay nhớ");
+    } finally {
+      for (const rid of runIdsToClean) {
+        await fs.rm(path.join(os.tmpdir(), `agy_prompt_${rid}.md`), { force: true }).catch(() => {});
+      }
+      await fs.rm(root, { recursive: true, force: true }).catch(() => {});
+    }
+  }, 30_000);
 });
