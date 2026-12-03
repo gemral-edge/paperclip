@@ -349,7 +349,7 @@ export function startConsumer(): void {
       }
     } catch (err: any) {
       console.error('[Consumer] Startup reschedule failed:', err.message);
-      dbEvents.markMissed();
+      dbEvents.markMissed(true);
     }
   }, 10_000);
 }

@@ -30,6 +30,7 @@ export class DbEvents {
   private reopenTimer: ReturnType<typeof setTimeout> | null = null;
   private connected = false;
   private hadGap = false;
+  private fullScanDue = false;
   private missedPossible = false;
   private catchingUp = false;
   private lastStatus = '';
@@ -48,15 +49,16 @@ export class DbEvents {
     return () => { this.catchUps.delete(fn); };
   }
 
-  /** Nơi xử lý sự kiện không làm được (vd đọc dòng theo id bị lỗi) → nhịp kế tiếp quét lại dù kênh đang nối. */
-  markMissed(): void {
+  /** Nơi xử lý không làm được (vd đọc dòng theo id bị lỗi) → nhịp kế tiếp quét lại dù kênh đang nối. full = quét đủ. */
+  markMissed(full = false): void {
     this.missedPossible = true;
+    if (full) this.fullScanDue = true;
   }
 
   start(): void {
     if (this.timer) return;
     this.timer = setInterval(() => {
-      if (!this.connected || this.missedPossible) void this.catchUp('gap');
+      if (!this.connected || this.missedPossible) void this.catchUp();
     }, GAP_CHECK_MS);
     this.timer.unref?.();
     this.open();
@@ -98,11 +100,11 @@ export class DbEvents {
     if (status === 'SUBSCRIBED') {
       this.connected = true;
       // Lần nối đầu suôn sẻ đã có lượt quét lúc khởi động; chỉ quét khi trước đó từng đứt.
-      // missedPossible đặt lại ở đây: nếu đang quét dở thì lượt đó đọc TRƯỚC khi kênh nối, nhịp sau phải quét nữa.
+      // Đang quét dở thì lượt đó đọc TRƯỚC khi kênh nối: cờ giữ lại để nhịp sau quét đủ.
       if (this.hadGap) {
         this.hadGap = false;
-        this.missedPossible = true;
-        void this.catchUp('reconnected');
+        this.markMissed(true);
+        void this.catchUp();
       }
       return;
     }
@@ -119,13 +121,15 @@ export class DbEvents {
     }
   }
 
-  private async catchUp(reason: 'reconnected' | 'gap'): Promise<void> {
+  private async catchUp(): Promise<void> {
     if (this.catchingUp) return;
     this.catchingUp = true;
+    const reason = this.connected && this.fullScanDue ? 'reconnected' : 'gap';
     this.missedPossible = false;
+    if (reason === 'reconnected') this.fullScanDue = false;
     try {
       const results = await Promise.allSettled([...this.catchUps].map((fn) => fn(reason)));
-      if (results.some((r) => r.status === 'rejected')) this.missedPossible = true;
+      if (results.some((r) => r.status === 'rejected')) this.markMissed(reason === 'reconnected');
       for (const r of results) {
         if (r.status === 'rejected') console.error('[DbEvents] quét lại hỏng:', r.reason?.message || r.reason);
       }

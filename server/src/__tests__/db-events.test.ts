@@ -73,7 +73,7 @@ describe("DbEvents", () => {
     c.opened[0].status("SUBSCRIBED");
     release();
     await vi.advanceTimersByTimeAsync(GAP_CHECK_MS * 3);
-    expect(runs).toEqual(["gap", "gap"]);
+    expect(runs).toEqual(["gap", "reconnected"]);
   });
 
   it("quét hỏng thì gọi lại tới khi được, kể cả khi kênh đang nối", async () => {
@@ -82,6 +82,14 @@ describe("DbEvents", () => {
     ev.start(); c.opened[0].status("SUBSCRIBED"); ev.markMissed();
     await vi.advanceTimersByTimeAsync(GAP_CHECK_MS * 6);
     expect(n).toBe(3);
+  });
+
+  it("lượt quét đủ sau khi nối lại mà hỏng thì lần sau vẫn là quét đủ", async () => {
+    const c = fakeClient(); const ev = new DbEvents(c as any); const runs: string[] = [];
+    ev.onCatchUp(async (r) => { runs.push(r); if (runs.length === 1) throw new Error("402"); });
+    ev.start(); c.opened[0].status("CHANNEL_ERROR"); c.opened[0].status("SUBSCRIBED");
+    await vi.advanceTimersByTimeAsync(GAP_CHECK_MS * 3);
+    expect(runs).toEqual(["reconnected", "reconnected"]);
   });
 
   it("CLOSED thì mở kênh mới đúng 1 lần; kênh cũ báo trạng thái không còn tác dụng; stop thì thôi hẳn", async () => {
