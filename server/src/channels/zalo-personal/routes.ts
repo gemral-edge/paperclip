@@ -7,6 +7,7 @@ import * as fs from 'fs';
 import { ZaloPersonalChannel } from './channel.js';
 import { supabase } from './supabase.js';
 import { isHumanSent } from '../sent-by-utils.js';
+import { withoutCredentials } from '../channel-credentials.js';
 
 // Configure multer for temp file uploads
 const uploadDir = path.resolve(process.env.UPLOAD_DIR || '/tmp/paperclip-uploads');
@@ -57,10 +58,12 @@ router.get('/media', (req, res) => {
   const p = String(req.query.path || '');
   if (!p) return res.status(400).json({ error: 'path required' });
   const abs = path.resolve(p);
-  if (!isWithinAllowedRoot(abs)) return res.status(403).json({ error: 'forbidden' });
+  // The roots hold the whole project, .env files included: serve media types only (GEM-3257).
+  const mime = MEDIA_MIME[path.extname(abs).toLowerCase()];
+  if (!mime || !isWithinAllowedRoot(abs)) return res.status(403).json({ error: 'forbidden' });
   if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) return res.status(404).json({ error: 'not found' });
-  res.setHeader('Content-Type', MEDIA_MIME[path.extname(abs).toLowerCase()] || 'application/octet-stream');
-  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.setHeader('Content-Type', mime);
+  res.setHeader('Cache-Control', 'private, max-age=86400');
   fs.createReadStream(abs).pipe(res);
 });
 
@@ -75,7 +78,7 @@ router.get('/', async (_req, res) => {
     .eq('channel_type', 'zalo_personal')
     .order('created_at', { ascending: false });
 
-  res.json(data || []);
+  res.json((data || []).map(withoutCredentials));
 });
 
 /**

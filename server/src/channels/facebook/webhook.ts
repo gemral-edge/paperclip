@@ -11,11 +11,11 @@ import { bus } from '../bus.js';
 import { supabase } from '../zalo-personal/supabase.js';
 import { deliverReplyOnce } from '../deliver-once.js';
 import type { InboundMessage, OutboundMessage } from '../types.js';
+import { readServerSecret } from '../../server-only-secrets.js';
 import { loadIgAccounts, requireMetaSignature, isIgEcho, buildIgInbound, type IgAccount } from './instagram.js';
 
 const router = Router();
 
-const FB_VERIFY_TOKEN = process.env.FB_VERIFY_TOKEN || 'gemral-fb-webhook-verify-2026';
 const GRAPH_API = 'https://graph.facebook.com/v24.0';
 
 // ─── OAuth (Facebook Login for Business) — lấy Page token mới khớp app 998 ───
@@ -69,7 +69,8 @@ router.get('/webhook', (req: Request, res: Response) => {
   const token = req.query['hub.verify_token'];
   const challenge = req.query['hub.challenge'];
 
-  if (mode === 'subscribe' && token === FB_VERIFY_TOKEN) {
+  const expected = readServerSecret('FB_VERIFY_TOKEN')?.trim();
+  if (mode === 'subscribe' && expected && token === expected) {
     console.log('[FB] Webhook verified');
     res.status(200).send(challenge);
   } else {

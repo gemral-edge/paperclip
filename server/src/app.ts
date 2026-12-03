@@ -155,6 +155,8 @@ export async function createApp(
   if (opts.betterAuthHandler) {
     app.all("/api/auth/*authPath", opts.betterAuthHandler);
   }
+  const remoteGuard = remoteApiKeyGuard(readServerSecret("PAPERCLIP_REMOTE_API_KEY") || "");
+  app.use("/llms", remoteGuard);
   app.use(llmRoutes(db));
 
   // Mount API routes
@@ -163,7 +165,7 @@ export async function createApp(
   // Require PAPERCLIP_API_KEY for REMOTE (Cloudflare-tunnel) requests so the public
   // gemops.gemcapitalholding.com hostname cannot reach the control plane unauthenticated.
   // Local (loopback) requests and self-authenticating webhooks are exempt.
-  api.use(remoteApiKeyGuard(readServerSecret("PAPERCLIP_REMOTE_API_KEY") || ""));
+  api.use(remoteGuard);
   api.use(
     "/health",
     healthRoutes(db, {

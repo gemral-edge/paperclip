@@ -6,6 +6,7 @@ import { supabase } from './zalo-personal/supabase.js';
 import { clearConfigCache } from './consumer.js';
 import { fetchTranscript } from './transcript.js';
 import { isHumanSent } from './sent-by-utils.js';
+import { withoutCredentials } from './channel-credentials.js';
 import { approvePairing } from './policy.js';
 import { streamEvents, clearAgentCache } from './router.js';
 
@@ -272,7 +273,7 @@ router.get('/settings/:channelName', async (req, res) => {
     return res.status(404).json({ error: 'Channel not found' });
   }
 
-  res.json(data);
+  res.json(withoutCredentials(data));
 });
 
 /**
@@ -446,7 +447,7 @@ router.get('/instances', async (_req, res) => {
     return res.status(500).json({ error: error.message });
   }
 
-  res.json(data || []);
+  res.json((data || []).map(withoutCredentials));
 });
 
 // ── Phase 0: Restart agent session ──

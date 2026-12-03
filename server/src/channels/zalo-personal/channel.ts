@@ -8,6 +8,7 @@ import { ZaloSession, ZaloCredentials } from './protocol/message.js';
 import { supabase } from './supabase.js';
 import { bus } from '../bus.js';
 import { deliverReplyOnce } from '../deliver-once.js';
+import { channelEncryptionKey } from '../channel-credentials.js';
 import { assertSent } from '../reply-contract.js';
 import type { OutboundMessage, MediaFile } from '../types.js';
 // SSOT resolve/download/isImage cho outbound media (dùng chung Zalo + CSKH). MEDIA_PROJECT_ROOT
@@ -46,7 +47,6 @@ function buildOutboundMediaUrl(filePath: string): string | null {
   return `/api/channels/zalo-personal/media?path=${encodeURIComponent(abs.split('\\').join('/'))}`;
 }
 
-const MASTER_KEY = process.env.ZALO_ENCRYPTION_KEY || 'gemral-zalo-default-key-change-me';
 const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID || '6486938519';
 
 // Health check: 2 minutes. If not connected for this long → force reconnect.
@@ -128,7 +128,7 @@ export class ZaloPersonalChannel {
 
     // Encrypt + save credentials
     const credJson = JSON.stringify(result.credentials);
-    const { encrypted, iv, tag } = encryptCredentials(credJson, MASTER_KEY);
+    const { encrypted, iv, tag } = encryptCredentials(credJson, channelEncryptionKey('ZALO_ENCRYPTION_KEY'));
 
     const { error: upsertErr } = await supabase.from('channel_instances').upsert({
       name: this.channelName,
@@ -171,7 +171,7 @@ export class ZaloPersonalChannel {
         instance.credentials_encrypted,
         instance.credentials_iv,
         instance.credentials_tag,
-        MASTER_KEY
+        channelEncryptionKey('ZALO_ENCRYPTION_KEY')
       );
       const credentials: ZaloCredentials = JSON.parse(credJson);
 
@@ -192,7 +192,7 @@ export class ZaloPersonalChannel {
       // Update credentials with new zpw_enk
       credentials.loginInfo = loginInfo;
       const newCredJson = JSON.stringify(credentials);
-      const { encrypted, iv, tag } = encryptCredentials(newCredJson, MASTER_KEY);
+      const { encrypted, iv, tag } = encryptCredentials(newCredJson, channelEncryptionKey('ZALO_ENCRYPTION_KEY'));
 
       await supabase.from('channel_instances').update({
         credentials_encrypted: encrypted,
@@ -234,7 +234,7 @@ export class ZaloPersonalChannel {
         instance.credentials_encrypted,
         instance.credentials_iv,
         instance.credentials_tag,
-        MASTER_KEY
+        channelEncryptionKey('ZALO_ENCRYPTION_KEY')
       );
       const credentials: ZaloCredentials = JSON.parse(credJson);
 

@@ -9,6 +9,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { FacebookWebChannel } from './channel.js';
 import { supabase } from './supabase.js';
+import { withoutCredentials } from '../channel-credentials.js';
 
 // Upload dir for image attachments
 const uploadDir = path.resolve(process.env.UPLOAD_DIR || '/tmp/paperclip-uploads');
@@ -60,7 +61,7 @@ router.get('/', async (_req: Request, res: Response) => {
     res.status(500).json({ error: error.message });
     return;
   }
-  res.json(data || []);
+  res.json((data || []).map(withoutCredentials));
 });
 
 // ──────────────────────────────────────────────────────────────────────

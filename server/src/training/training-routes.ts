@@ -19,6 +19,8 @@ import { Router, type Request, type Response } from 'express';
 import type { Server as HttpServer, IncomingMessage } from 'node:http';
 import { trainingOrchestrator, type TrainingEvent } from './training-orchestrator.js';
 import { supabase } from '../channels/zalo-personal/supabase.js';
+import { isUnauthorizedRemoteUpgrade } from '../middleware/remote-api-key-guard.js';
+import { readServerSecret } from '../server-only-secrets.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // REST router
@@ -186,7 +188,7 @@ type WsSocket = InstanceType<typeof WsType>;
  * it subscribes to TrainingEvent broadcasts from the singleton orchestrator
  * and forwards events whose session_id matches.
  *
- * Auth: dev mode — no auth, localhost only. Add later if exposing to public.
+ * Auth: localhost is trusted; through the public tunnel the dashboard's read cookie is required (GEM-3257).
  */
 export function setupTrainingWebSocket(server: HttpServer): void {
   const wss = new WebSocketServer({ noServer: true });
@@ -245,6 +247,10 @@ export function setupTrainingWebSocket(server: HttpServer): void {
     if (!req.url) return;
     const url = new URL(req.url, 'http://localhost');
     if (!url.pathname.startsWith('/api/training/live/')) return; // not ours
+    if (isUnauthorizedRemoteUpgrade(req, readServerSecret('PAPERCLIP_REMOTE_API_KEY'))) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      return;
+    }
 
     wss.handleUpgrade(req, socket as any, head, (ws: WsSocket) => {
       wss.emit('connection', ws, req);

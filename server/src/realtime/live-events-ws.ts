@@ -8,6 +8,8 @@ import { agentApiKeys, companyMemberships, instanceUserRoles } from "@paperclipa
 import type { DeploymentMode } from "@paperclipai/shared";
 import type { BetterAuthSessionResult } from "../auth/better-auth.js";
 import { logger } from "../middleware/logger.js";
+import { isUnauthorizedRemoteUpgrade } from "../middleware/remote-api-key-guard.js";
+import { readServerSecret } from "../server-only-secrets.js";
 import { subscribeCompanyLiveEvents } from "../services/live-events.js";
 
 interface WsSocket {
@@ -109,6 +111,7 @@ async function authorizeUpgrade(
   // Browser board context has no bearer token in local_trusted and authenticated modes.
   if (!token) {
     if (opts.deploymentMode === "local_trusted") {
+      if (isUnauthorizedRemoteUpgrade(req, readServerSecret("PAPERCLIP_REMOTE_API_KEY"))) return null;
       return {
         companyId,
         actorType: "board",
@@ -240,6 +243,8 @@ export function setupLiveEventsWebSocketServer(
     }
 
     const url = new URL(req.url, "http://localhost");
+    // Served by setupTrainingWebSocket on this same server; destroying it here killed the Training Room stream.
+    if (url.pathname.startsWith("/api/training/live/")) return;
     const companyId = parseCompanyId(url.pathname);
     if (!companyId) {
       socket.destroy();

@@ -1078,6 +1078,10 @@ export const SERVER_ONLY_ENV_KEYS = [
   "BETTER_AUTH_SECRET",
   "PAPERCLIP_REMOTE_API_KEY",
   "PAPERCLIP_SECRETS_MASTER_KEY",
+  // GEM-3257: channel credential keys and the Meta handshake token, only read inside the server.
+  "ZALO_ENCRYPTION_KEY",
+  "FACEBOOK_WEB_ENCRYPTION_KEY",
+  "FB_VERIFY_TOKEN",
 ] as const;
 
 export type ServerOnlyEnvKey = (typeof SERVER_ONLY_ENV_KEYS)[number];

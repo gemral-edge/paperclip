@@ -44,9 +44,8 @@ import type {
   FbCookie,
 } from './protocol/message.js';
 import type { OutboundMessage } from '../types.js';
+import { channelEncryptionKey } from '../channel-credentials.js';
 
-const MASTER_KEY =
-  process.env.FACEBOOK_WEB_ENCRYPTION_KEY || 'gemral-fb-web-default-key-change-me';
 const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID || '6486938519';
 
 // Health check every 2 minutes
@@ -170,7 +169,7 @@ export class FacebookWebChannel {
 
     // Persist encrypted credentials
     const credJson = JSON.stringify(credentials);
-    const { encrypted, iv, tag } = encryptCredentials(credJson, MASTER_KEY);
+    const { encrypted, iv, tag } = encryptCredentials(credJson, channelEncryptionKey('FACEBOOK_WEB_ENCRYPTION_KEY'));
 
     const { error: upsertErr } = await supabase.from('channel_instances').upsert(
       {
@@ -211,7 +210,7 @@ export class FacebookWebChannel {
         instance.credentials_encrypted,
         instance.credentials_iv,
         instance.credentials_tag,
-        MASTER_KEY,
+        channelEncryptionKey('FACEBOOK_WEB_ENCRYPTION_KEY'),
       );
       const credentials: FbWebCredentials = JSON.parse(credJson);
 
@@ -591,7 +590,7 @@ export class FacebookWebChannel {
   private async persistCredentials(): Promise<void> {
     if (!this.session) return;
     const credJson = JSON.stringify(this.session.credentials);
-    const { encrypted, iv, tag } = encryptCredentials(credJson, MASTER_KEY);
+    const { encrypted, iv, tag } = encryptCredentials(credJson, channelEncryptionKey('FACEBOOK_WEB_ENCRYPTION_KEY'));
     await supabase
       .from('channel_instances')
       .update({
