@@ -13,7 +13,7 @@ import {
   startEmbeddedPostgresTestDatabase,
 } from "./helpers/embedded-postgres.js";
 import { runningProcesses } from "../adapters/index.ts";
-import { heartbeatService } from "../services/heartbeat.ts";
+import { heartbeatService, obsoleteAssignmentRunReason } from "../services/heartbeat.ts";
 import {
   SCHEDULER_TICK_JOB_STAGGER_MS,
   computeAgentHeartbeatJitterMs,
@@ -766,6 +766,65 @@ describeEmbeddedPostgres("heartbeat fleet throttle (company-wide)", () => {
     await svc.resumeQueuedRuns();
     expect(await statusOf(commentRun.id)).toBe("running");
   }, 60_000);
+
+  it("GEM-3112: an assignment run is cancelled when its issue was closed or rescheduled while it waited", async () => {
+    setFleetEnv({ PAPERCLIP_FLEET_MAX_RUNNING: "20", PAPERCLIP_FLEET_STARTS_PER_10MIN: "0" });
+    const companyId = await seedCompany();
+    const later = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const earlier = new Date(Date.now() - 60 * 1000);
+    const seedRun = async (
+      issue: Partial<typeof issues.$inferInsert>,
+      context: Record<string, unknown> = {},
+    ) => {
+      // One agent per run: the agent's own concurrency cap must not decide the outcome.
+      const agentId = await seedAgent(companyId, `Agent ${randomUUID()}`);
+      const issueId = randomUUID();
+      await db.insert(issues).values({
+        id: issueId, companyId, title: "waiting ticket", status: "todo", priority: "medium", assigneeAgentId: agentId, ...issue,
+      });
+      const id = randomUUID();
+      await db.insert(heartbeatRuns).values({
+        id, companyId, agentId, invocationSource: "assignment", triggerDetail: "system", status: "queued",
+        contextSnapshot: { issueId, taskId: issueId, wakeReason: "issue_assigned", ...context },
+      });
+      await db.update(issues).set({ executionRunId: id }).where(eq(issues.id, issueId));
+      return { id, issueId };
+    };
+    const closed = await seedRun({ status: "done" });
+    const rescheduled = await seedRun({ status: "backlog", scheduledWakeAt: later });
+    const due = await seedRun({ status: "todo", scheduledWakeAt: earlier });
+    const withComment = await seedRun({ status: "backlog", scheduledWakeAt: later }, { wakeCommentId: randomUUID() });
+    const thread = await seedRun({ status: "done", originId: "heartbeat-thread:x" });
+
+    await svc.resumeQueuedRuns();
+
+    const runOf = async (id: string) =>
+      (await db.select({ status: heartbeatRuns.status, error: heartbeatRuns.error }).from(heartbeatRuns).where(eq(heartbeatRuns.id, id)))[0];
+    expect(await runOf(closed.id)).toEqual({ status: "cancelled", error: expect.stringContaining("closed") });
+    expect(await runOf(rescheduled.id)).toEqual({ status: "cancelled", error: expect.stringContaining("rescheduled") });
+    for (const kept of [due, withComment, thread]) expect((await runOf(kept.id))?.status).toBe("running");
+
+    // The later wake must survive, and the lock must be free for the run the scheduler queues then.
+    const [parked] = await db
+      .select({ lock: issues.executionRunId, status: issues.status, wake: issues.scheduledWakeAt })
+      .from(issues)
+      .where(eq(issues.id, rescheduled.issueId));
+    expect(parked).toEqual({ lock: null, status: "backlog", wake: later });
+  }, 60_000);
+
+  it("GEM-3112: 'run now' from the board still starts a rescheduled ticket, never a reassigned one", () => {
+    const now = new Date();
+    const issue = {
+      status: "backlog", originId: null, assigneeAgentId: "a", scheduledWakeAt: new Date(now.getTime() + 60_000),
+    };
+    const base = { agentId: "a", context: {}, now };
+    expect(obsoleteAssignmentRunReason({ ...base, issue, requestedByBoard: false })).toMatch(/rescheduled/);
+    expect(obsoleteAssignmentRunReason({ ...base, issue, requestedByBoard: true })).toBeNull();
+    expect(
+      obsoleteAssignmentRunReason({ ...base, issue: { ...issue, assigneeAgentId: "b" }, requestedByBoard: true }),
+    ).toMatch(/reassigned/);
+    expect(obsoleteAssignmentRunReason({ ...base, issue: null, requestedByBoard: false })).toBeNull();
+  });
 
   it("GEM-2211 rule 5: agent with a 5-assignment batch yields slot after finishing run 1 instead of starving later agent", async () => {
     setFleetEnv({

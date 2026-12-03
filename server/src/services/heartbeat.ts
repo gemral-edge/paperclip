@@ -1041,6 +1041,39 @@ export function shouldSkipProcessLostRetryForIssue(
   return issue.status === "done" || issue.status === "cancelled";
 }
 
+/**
+ * Why a queued `issue_assigned` run no longer has work to do, or null when it must run.
+ * Checked when the run is about to start: it may have waited over a day, and the ticket moved meanwhile.
+ */
+export function obsoleteAssignmentRunReason(input: {
+  issue: {
+    status: string | null;
+    originId: string | null;
+    assigneeAgentId: string | null;
+    scheduledWakeAt: Date | null;
+  } | null;
+  agentId: string;
+  context: Record<string, unknown>;
+  /** Board pressed "run now": only a reassigned ticket still blocks the run. */
+  requestedByBoard: boolean;
+  now: Date;
+}): string | null {
+  const { issue } = input;
+  if (!issue) return null;
+  // GEM-3281: running it would duplicate the new assignee's work.
+  if (issue.assigneeAgentId !== input.agentId) return "Cancelled because the issue was reassigned before this run started";
+  if (input.requestedByBoard) return null;
+  // A comment coalesced into this run still needs an answer.
+  if (deriveCommentId(input.context, null)) return null;
+  // GEM-3112: an earlier run closed the ticket, or measured it and moved the wake to a later time.
+  // The scheduler queues a fresh run at that time, so this one would only repeat the work.
+  if (shouldSkipProcessLostRetryForIssue(issue)) return "Cancelled because the issue was closed before this run started";
+  if (issue.scheduledWakeAt && issue.scheduledWakeAt.getTime() > input.now.getTime()) {
+    return "Cancelled because the issue was rescheduled to a later wake before this run started";
+  }
+  return null;
+}
+
 function isTrackedLocalChildProcessAdapter(adapterType: string) {
   return SESSIONED_LOCAL_ADAPTERS.has(adapterType);
 }
@@ -2476,16 +2509,28 @@ export function heartbeatService(db: Db) {
       return null;
     }
 
-    // GEM-3281: the ticket was handed to another agent while this assignment run waited. Running it
-    // would duplicate the new assignee's work; cancelling also releases the issue lock it still holds.
+    // The ticket may have been reassigned, closed or rescheduled while this assignment run waited.
+    // Cancelling also releases the issue lock the run still holds.
     const contextIssueId = readNonEmptyString(context.issueId);
     if (readNonEmptyString(context.wakeReason) === "issue_assigned" && contextIssueId && isUuidLike(contextIssueId)) {
       const [issue] = await db
-        .select({ assigneeAgentId: issues.assigneeAgentId })
+        .select({
+          status: issues.status,
+          originId: issues.originId,
+          assigneeAgentId: issues.assigneeAgentId,
+          scheduledWakeAt: issues.scheduledWakeAt,
+        })
         .from(issues)
         .where(and(eq(issues.id, contextIssueId), eq(issues.companyId, run.companyId)));
-      if (issue && issue.assigneeAgentId !== run.agentId) {
-        await cancelRunInternal(run.id, "Cancelled because the issue was reassigned before this run started");
+      const obsoleteReason = obsoleteAssignmentRunReason({
+        issue: issue ?? null,
+        agentId: run.agentId,
+        context,
+        requestedByBoard: opts.bypassFleet === true,
+        now: new Date(),
+      });
+      if (obsoleteReason) {
+        await cancelRunInternal(run.id, obsoleteReason);
         return null;
       }
     }
