@@ -25,6 +25,7 @@ import {
   evaluateFleetClaim,
   fleetWindowStart,
   isQueuedRunStarved,
+  orderAgentQueueByIssuePriority,
   orderQueuedRunsForClaim,
   orderTimerCandidatesFairly,
   readFleetThrottleConfig,
@@ -214,6 +215,30 @@ describe("fleet throttle pure helpers", () => {
     expect(evaluateFleetClaim(single, { running: 0, startsInWindow: 0, runningNonTimer: 0 }, { invocationSource: "automation", pendingTimerRuns: 0 }).ok).toBe(true);
     const off = readFleetThrottleConfig({ PAPERCLIP_FLEET_TIMER_RESERVED_SLOTS: "0" });
     expect(evaluateFleetClaim(off, oneLongEngineerRun, { invocationSource: "automation", pendingTimerRuns: 0 }).ok).toBe(true);
+  });
+
+  it("issue priority orders one agent's queue: timer, critical, high, then the incoming order", () => {
+    const nowMs = Date.parse("2026-12-03T05:00:00Z");
+    const createdAt = new Date(nowMs - 60 * 60_000);
+    const runs = [
+      { id: "medium-old", invocationSource: "assignment", createdAt },
+      { id: "no-issue", invocationSource: "automation", createdAt },
+      { id: "high", invocationSource: "assignment", createdAt },
+      { id: "critical-new", invocationSource: "assignment", createdAt },
+      { id: "timer", invocationSource: "timer", createdAt },
+    ];
+    const priorities = new Map([["medium-old", "medium"], ["high", "high"], ["critical-new", "critical"], ["timer", "low"]]);
+    expect(orderAgentQueueByIssuePriority({ timerPriority: true }, runs, priorities, nowMs).map((r) => r.id)).toEqual([
+      "timer", "critical-new", "high", "medium-old", "no-issue",
+    ]);
+    expect(orderAgentQueueByIssuePriority({ timerPriority: true }, runs, new Map(), nowMs).map((r) => r.id)).toEqual([
+      "timer", "medium-old", "no-issue", "high", "critical-new",
+    ]);
+    // Aging: a day-old low-priority run is no longer overtaken by urgent tickets.
+    const aged = [{ id: "aged", invocationSource: "assignment", createdAt: new Date(nowMs - 25 * 3_600_000) }, ...runs];
+    expect(orderAgentQueueByIssuePriority({ timerPriority: true }, aged, priorities, nowMs).map((r) => r.id)).toEqual([
+      "timer", "aged", "critical-new", "high", "medium-old", "no-issue",
+    ]);
   });
 
   it("GEM-1996 rule 5: a non-timer claim yields free slots to older claimable runs of other agents", () => {
@@ -676,6 +701,37 @@ describeEmbeddedPostgres("heartbeat fleet throttle (company-wide)", () => {
     await svc.resumeQueuedRuns();
     const running = await db.select({ id: heartbeatRuns.id }).from(heartbeatRuns).where(eq(heartbeatRuns.status, "running"));
     expect(running.map((r) => r.id)).toEqual([waiterRunId]);
+  }, 60_000);
+
+  it("a critical issue jumps its own agent's queue without deadlocking against another agent", async () => {
+    setFleetEnv({
+      PAPERCLIP_FLEET_MAX_RUNNING: "1",
+      PAPERCLIP_FLEET_STARTS_PER_10MIN: "0",
+      PAPERCLIP_FLEET_TIMER_RESERVED_SLOTS: "0",
+    });
+    const companyId = await seedCompany();
+    const engineer = await seedAgent(companyId, "Busy Engineer");
+    const other = await seedAgent(companyId, "Other Agent");
+    const seedIssueRun = async (priority: string, minsAgo: number) => {
+      const issueId = randomUUID();
+      await db.insert(issues).values({
+        id: issueId, companyId, title: `${priority} ticket`, status: "todo", priority, assigneeAgentId: engineer,
+      });
+      const id = randomUUID();
+      await db.insert(heartbeatRuns).values({
+        id, companyId, agentId: engineer, invocationSource: "assignment", triggerDetail: "system", status: "queued",
+        createdAt: new Date(Date.now() - minsAgo * 60_000), contextSnapshot: { issueId, taskId: issueId },
+      });
+      return id;
+    };
+    await seedIssueRun("medium", 50);
+    const criticalRunId = await seedIssueRun("critical", 5);
+    // Waits longer than the critical run but less than the engineer's oldest run.
+    await seedQueuedRun(companyId, other, "assignment", new Date(Date.now() - 25 * 60_000));
+
+    await svc.resumeQueuedRuns();
+    const running = await db.select({ id: heartbeatRuns.id }).from(heartbeatRuns).where(eq(heartbeatRuns.status, "running"));
+    expect(running.map((r) => r.id)).toEqual([criticalRunId]);
   }, 60_000);
 
   it("GEM-2211 rule 5: agent with a 5-assignment batch yields slot after finishing run 1 instead of starving later agent", async () => {

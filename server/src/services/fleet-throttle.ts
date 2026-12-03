@@ -422,6 +422,37 @@ export function orderQueuedRunsForClaim<T extends QueuedRunFairCandidate>(
     .map((entry) => entry.run);
 }
 
+/** Issue priorities that jump an agent's own queue; everything else keeps the fair order. */
+const ISSUE_PRIORITY_RANK: Readonly<Record<string, number>> = { critical: 0, high: 1 };
+const ISSUE_PRIORITY_RANK_DEFAULT = 2;
+/** A run queued this long ranks with "critical" so a stream of urgent tickets cannot starve it. */
+const ISSUE_PRIORITY_AGING_MS = 24 * 60 * 60_000;
+
+/**
+ * Order ONE agent's queue by issue priority (critical, high, rest), keeping the incoming
+ * order inside each level. Timer runs stay in front (rule 4). Measured 2026-12-03: a
+ * critical ticket sat 13th of 17 behind medium/low runs of the same agent.
+ * Only for a single agent's queue: across agents the fair order (rule 5) still decides.
+ */
+export function orderAgentQueueByIssuePriority<
+  T extends { id: string; invocationSource: string | null; createdAt: Date | string },
+>(
+  config: Pick<FleetThrottleConfig, "timerPriority">,
+  runs: T[],
+  issuePriorityByRunId: ReadonlyMap<string, string | null>,
+  nowMs: number = Date.now(),
+): T[] {
+  const rank = (run: T) => {
+    if (config.timerPriority && run.invocationSource === "timer") return -1;
+    if (nowMs - toTimestampMs(run.createdAt, nowMs) >= ISSUE_PRIORITY_AGING_MS) return 0;
+    return ISSUE_PRIORITY_RANK[issuePriorityByRunId.get(run.id) ?? ""] ?? ISSUE_PRIORITY_RANK_DEFAULT;
+  };
+  return runs
+    .map((run, index) => ({ run, index, rank: rank(run) }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map((entry) => entry.run);
+}
+
 /**
  * Fair order for over-subscribed timer wakes: agent whose last finished run is the
  * oldest (never-finished first) goes first; ties keep input order.

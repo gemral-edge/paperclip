@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { and, asc, desc, eq, getTableColumns, gt, inArray, notInArray, sql, type SQL } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import type { BillingType, ExecutionWorkspace, ExecutionWorkspaceConfig } from "@paperclipai/shared";
+import { isUuidLike } from "@paperclipai/shared";
 import {
   agents,
   agentRuntimeState,
@@ -34,6 +35,7 @@ import {
   isRestartDrainActive,
   isTimerExempt,
   coalescedTimerPromotion,
+  orderAgentQueueByIssuePriority,
   orderQueuedRunsForClaim,
   orderTimerCandidatesFairly,
   readFleetThrottleConfig,
@@ -2250,9 +2252,23 @@ export function heartbeatService(db: Db) {
           const claimingLastStartedMs = claimingHistory?.lastStartedAt
             ? new Date(claimingHistory.lastStartedAt).getTime()
             : null;
+          // The claiming run may have jumped its own agent's queue (issue priority), so the agent
+          // competes with its OLDEST queued run. Comparing the jumper's own createdAt deadlocks:
+          // others yield to this agent's older run while the jumper yields to them.
+          const [ownOldest] = await tx
+            .select({ createdAt: sql<Date | string | null>`min(${heartbeatRuns.createdAt})` })
+            .from(heartbeatRuns)
+            .where(
+              and(
+                eq(heartbeatRuns.companyId, run.companyId),
+                eq(heartbeatRuns.agentId, run.agentId),
+                eq(heartbeatRuns.status, "queued"),
+                sql`${heartbeatRuns.invocationSource} is distinct from 'timer'`,
+              ),
+            );
           const claimingEffectiveCreatedAt = new Date(
             effectiveQueuedRunTimestampMs({
-              createdAt: run.createdAt,
+              createdAt: ownOldest?.createdAt ?? run.createdAt,
               agentLastStartedAt: claimingHistory?.lastStartedAt ?? null,
               agentLastFinishedAt: claimingHistory?.lastFinishedAt ?? null,
             }),
@@ -3196,6 +3212,28 @@ export function heartbeatService(db: Db) {
     });
   }
 
+  /** Priority of the issue behind each queued run. A failed lookup must not stop the queue: fall back to fair order. */
+  async function loadIssuePriorityByRunId(runs: Array<typeof heartbeatRuns.$inferSelect>) {
+    const issueIdByRunId = new Map<string, string>();
+    for (const run of runs) {
+      const issueId = readNonEmptyString(parseObject(run.contextSnapshot).issueId);
+      if (issueId && isUuidLike(issueId)) issueIdByRunId.set(run.id, issueId);
+    }
+    const result = new Map<string, string | null>();
+    if (issueIdByRunId.size === 0) return result;
+    try {
+      const rows = await db
+        .select({ id: issues.id, priority: issues.priority })
+        .from(issues)
+        .where(uuidAny(issues.id, [...new Set(issueIdByRunId.values())]));
+      const priorityById = new Map(rows.map((row) => [row.id, row.priority]));
+      for (const [runId, issueId] of issueIdByRunId) result.set(runId, priorityById.get(issueId) ?? null);
+    } catch (err) {
+      logger.warn({ err }, "issue priority lookup failed; keeping fair queue order");
+    }
+    return result;
+  }
+
   async function startNextQueuedRunForAgent(agentId: string) {
     return withAgentStartLock(agentId, async () => {
       const agent = await getAgent(agentId);
@@ -3214,7 +3252,13 @@ export function heartbeatService(db: Db) {
         .where(and(eq(heartbeatRuns.agentId, agentId), eq(heartbeatRuns.status, "queued")))
         .orderBy(asc(heartbeatRuns.createdAt));
       // Rule 4 (GEM-1413): this agent's own timer run goes before its automation backlog.
-      const queuedRuns = orderQueuedRunsForClaim(readFleetThrottleConfig(), allQueued).slice(0, availableSlots);
+      const throttle = readFleetThrottleConfig();
+      const fairOrdered = orderQueuedRunsForClaim(throttle, allQueued);
+      const queuedRuns = (
+        fairOrdered.length > 1
+          ? orderAgentQueueByIssuePriority(throttle, fairOrdered, await loadIssuePriorityByRunId(fairOrdered))
+          : fairOrdered
+      ).slice(0, availableSlots);
       if (queuedRuns.length === 0) return [];
 
       const claimedRuns: Array<typeof heartbeatRuns.$inferSelect> = [];
