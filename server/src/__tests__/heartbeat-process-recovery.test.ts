@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   agents,
+  agentRuntimeState,
   agentWakeupRequests,
   companies,
   createDb,
@@ -52,6 +53,7 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
     await db.delete(heartbeatRunEvents);
     await db.delete(heartbeatRuns);
     await db.delete(agentWakeupRequests);
+    await db.delete(agentRuntimeState);
     await db.delete(agents);
     await db.delete(companies);
   });
@@ -67,7 +69,9 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
 
   async function seedRunFixture(input?: {
     adapterType?: string;
-    runStatus?: "running" | "queued" | "failed";
+    agentStatus?: string;
+    issuePriority?: string;
+    runStatus?: "running" | "queued" | "failed" | "succeeded";
     processPid?: number | null;
     processLossRetryCount?: number;
     includeIssue?: boolean;
@@ -95,7 +99,7 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
       companyId,
       name: "CodexCoder",
       role: "engineer",
-      status: "paused",
+      status: input?.agentStatus ?? "paused",
       adapterType: input?.adapterType ?? "codex_local",
       adapterConfig: {},
       runtimeConfig: {},
@@ -141,7 +145,7 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
         companyId,
         title: "Recover local adapter after lost process",
         status: "in_progress",
-        priority: "medium",
+        priority: input?.issuePriority ?? "medium",
         assigneeAgentId: agentId,
         checkoutRunId: runId,
         executionRunId: runId,
@@ -374,5 +378,219 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
     const run = await heartbeat.getRun(runId);
     expect(run?.errorCode).toBeNull();
     expect(run?.error).toBeNull();
+  });
+
+  it("GEM-3298: 2 consecutive server restarts still leave 1 queued run without consuming self-death cap", async () => {
+    const { agentId, runId: run1Id, issueId } = await seedRunFixture({
+      issuePriority: "critical",
+      processPid: 999_999_999,
+      processLossRetryCount: 0,
+    });
+    const heartbeat = heartbeatService(db);
+
+    const reap1 = await heartbeat.reapOrphanedRuns({ serverRestart: true });
+    expect(reap1.reaped).toBe(1);
+
+    let runs = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.agentId, agentId));
+    expect(runs).toHaveLength(2);
+    const run1 = runs.find((r) => r.id === run1Id);
+    const run2 = runs.find((r) => r.id !== run1Id);
+    expect(run1?.status).toBe("failed");
+    expect(run1?.error).toContain("retrying once");
+    expect((run1?.contextSnapshot as Record<string, unknown>)?.processLostCause).toBe("server_restart");
+    expect(run2?.status).toBe("queued");
+    expect(run2?.processLossRetryCount).toBe(0);
+    expect((run2?.contextSnapshot as Record<string, unknown>)?.serverRestartRetryCount).toBe(1);
+
+    await db
+      .update(heartbeatRuns)
+      .set({ status: "running", processPid: 999_999_998, startedAt: new Date() })
+      .where(eq(heartbeatRuns.id, run2!.id));
+
+    const reap2 = await heartbeat.reapOrphanedRuns({ serverRestart: true });
+    expect(reap2.reaped).toBe(1);
+
+    runs = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.agentId, agentId));
+    expect(runs).toHaveLength(3);
+    const queuedRuns = runs.filter((r) => r.status === "queued");
+    expect(queuedRuns).toHaveLength(1);
+    const run3 = queuedRuns[0]!;
+    expect(run3.retryOfRunId).toBe(run2!.id);
+    expect(run3.processLossRetryCount).toBe(0);
+    expect((run3.contextSnapshot as Record<string, unknown>)?.serverRestartRetryCount).toBe(2);
+
+    const issue = await db
+      .select()
+      .from(issues)
+      .where(eq(issues.id, issueId))
+      .then((rows) => rows[0] ?? null);
+    expect(issue?.executionRunId).toBe(run3.id);
+  });
+
+  it("GEM-3298: self-death 2 times stops retrying and stays stopped across subsequent startup recovery", async () => {
+    const { agentId, runId: run1Id, issueId } = await seedRunFixture({
+      agentStatus: "paused",
+      issuePriority: "critical",
+      processPid: 999_999_999,
+      processLossRetryCount: 0,
+    });
+    const heartbeat = heartbeatService(db);
+
+    const reap1 = await heartbeat.reapOrphanedRuns();
+    expect(reap1.reaped).toBe(1);
+    let runs = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.agentId, agentId));
+    expect(runs).toHaveLength(2);
+    const run2 = runs.find((r) => r.id !== run1Id)!;
+    expect(run2.status).toBe("queued");
+    expect(run2.processLossRetryCount).toBe(1);
+
+    await db
+      .update(heartbeatRuns)
+      .set({ status: "running", processPid: 999_999_998, startedAt: new Date() })
+      .where(eq(heartbeatRuns.id, run2.id));
+
+    const reap2 = await heartbeat.reapOrphanedRuns();
+    expect(reap2.reaped).toBe(1);
+
+    runs = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.agentId, agentId));
+    expect(runs).toHaveLength(2);
+    expect(runs.filter((r) => r.status === "queued")).toHaveLength(0);
+    const run2After = runs.find((r) => r.id === run2.id)!;
+    expect(run2After.status).toBe("failed");
+    expect((run2After.contextSnapshot as Record<string, unknown>)?.processLostCause).toBe("self_died");
+
+    const issue = await db
+      .select()
+      .from(issues)
+      .where(eq(issues.id, issueId))
+      .then((rows) => rows[0] ?? null);
+    expect(issue?.executionRunId).toBeNull();
+
+    await db.update(agents).set({ status: "idle" }).where(eq(agents.id, agentId));
+    const urgent = await heartbeat.requeueOrphanedUrgentIssues();
+    expect(urgent.requeued).toBe(0);
+  });
+
+  it("GEM-3298: requeueOrphanedUrgentIssues requeues only eligible critical/high in_progress issues with 0 queued runs", async () => {
+    const companyId = randomUUID();
+    const agentId = randomUUID();
+    const now = new Date("2026-12-03T14:00:00.000Z");
+
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Paperclip",
+      issuePrefix: "T3298",
+      requireBoardApprovalForNewAgents: false,
+    });
+    await db.insert(agents).values({
+      id: agentId,
+      companyId,
+      name: "GemBE",
+      role: "engineer",
+      status: "idle",
+      adapterType: "codex_local",
+      adapterConfig: {},
+      runtimeConfig: {},
+      permissions: {},
+    });
+
+    const criticalLostId = randomUUID();
+    const highNoRunId = randomUUID();
+    const highSucceededId = randomUUID();
+    const mediumLostId = randomUUID();
+
+    await db.insert(issues).values([
+      {
+        id: criticalLostId,
+        companyId,
+        title: "Critical lost",
+        status: "in_progress",
+        priority: "critical",
+        assigneeAgentId: agentId,
+        issueNumber: 1,
+        identifier: "T3298-1",
+      },
+      {
+        id: highNoRunId,
+        companyId,
+        title: "High no run",
+        status: "in_progress",
+        priority: "high",
+        assigneeAgentId: agentId,
+        issueNumber: 2,
+        identifier: "T3298-2",
+      },
+      {
+        id: highSucceededId,
+        companyId,
+        title: "High succeeded",
+        status: "in_progress",
+        priority: "high",
+        assigneeAgentId: agentId,
+        issueNumber: 3,
+        identifier: "T3298-3",
+      },
+      {
+        id: mediumLostId,
+        companyId,
+        title: "Medium lost",
+        status: "in_progress",
+        priority: "medium",
+        assigneeAgentId: agentId,
+        issueNumber: 4,
+        identifier: "T3298-4",
+      },
+    ]);
+
+    await db.insert(heartbeatRuns).values([
+      {
+        companyId,
+        agentId,
+        invocationSource: "automation",
+        status: "failed",
+        errorCode: "process_lost",
+        processLossRetryCount: 1,
+        contextSnapshot: { issueId: criticalLostId },
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        companyId,
+        agentId,
+        invocationSource: "assignment",
+        status: "succeeded",
+        contextSnapshot: { issueId: highSucceededId },
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        companyId,
+        agentId,
+        invocationSource: "assignment",
+        status: "failed",
+        errorCode: "process_lost",
+        contextSnapshot: { issueId: mediumLostId },
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]);
+
+    const heartbeat = heartbeatService(db);
+    const first = await heartbeat.requeueOrphanedUrgentIssues();
+    expect(first.requeued).toBe(2);
+
+    const queuedRuns = await db
+      .select()
+      .from(heartbeatRuns)
+      .where(eq(heartbeatRuns.status, "queued"));
+    expect(queuedRuns).toHaveLength(2);
+    const queuedIssueIds = queuedRuns.map((r) => (r.contextSnapshot as Record<string, unknown>)?.issueId);
+    expect(queuedIssueIds).toContain(criticalLostId);
+    expect(queuedIssueIds).toContain(highNoRunId);
+    expect(queuedIssueIds).not.toContain(highSucceededId);
+    expect(queuedIssueIds).not.toContain(mediumLostId);
+
+    const second = await heartbeat.requeueOrphanedUrgentIssues();
+    expect(second.requeued).toBe(0);
   });
 });

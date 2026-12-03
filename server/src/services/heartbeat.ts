@@ -3,7 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import { execFile as execFileCallback } from "node:child_process";
 import { promisify } from "node:util";
-import { and, asc, desc, eq, getTableColumns, gt, inArray, notInArray, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, gt, inArray, isNotNull, isNull, notInArray, sql, type SQL } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import type { BillingType, ExecutionWorkspace, ExecutionWorkspaceConfig } from "@paperclipai/shared";
 import { isUuidLike } from "@paperclipai/shared";
@@ -158,20 +158,87 @@ export function decideDetachedAntigravityReap(input: {
   return { action: "keep" };
 }
 
+export const MAX_SELF_DEATH_PROCESS_LOSS_RETRIES = 1;
+export const MAX_SERVER_RESTART_PROCESS_LOSS_RETRIES = 5;
+export const URGENT_STARTUP_RECOVERY_PRIORITIES = ["critical", "high"] as const;
+
+function readNonNegativeInt(value: unknown): number {
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+    return Math.floor(value);
+  }
+  return 0;
+}
+
 export function shouldRetryOrphanedRun(input: {
   tracksLocalChild: boolean;
   processPid: number | null;
   processLossRetryCount: number | null | undefined;
   errorCode: string | null | undefined;
+  killedByServerRestart?: boolean;
+  serverRestartRetryCount?: number | null | undefined;
 }): boolean {
   // GEM-3226: bỏ điều kiện bắt buộc `!!input.processPid` — khi server crash giữa lúc
   // run đã chuyển `running` nhưng chưa kịp spawn/ghi pid (ca d80a9748 GEM-3160 02/12 12:24),
   // tiến trình con CHƯA từng chạy (0 side-effect ra ngoài) nên chạy bù an toàn hơn cả ca có pid.
-  return (
-    input.tracksLocalChild &&
-    (input.processLossRetryCount ?? 0) < 1 &&
-    input.errorCode !== DETACHED_PROCESS_ERROR_CODE
-  );
+  if (!input.tracksLocalChild) return false;
+  if (input.errorCode === DETACHED_PROCESS_ERROR_CODE) return false;
+  if (input.killedByServerRestart) {
+    // GEM-3298: lượt chết vì máy chủ khởi động lại không tính vào trần 1 lần tự chết,
+    // nhưng vẫn giữ trần an toàn chống crash-loop vô hạn.
+    return (input.serverRestartRetryCount ?? 0) < MAX_SERVER_RESTART_PROCESS_LOSS_RETRIES;
+  }
+  return (input.processLossRetryCount ?? 0) < MAX_SELF_DEATH_PROCESS_LOSS_RETRIES;
+}
+
+export function shouldRequeueUrgentInProgressIssue(input: {
+  issue: {
+    status: string | null;
+    priority: string | null;
+    assigneeAgentId: string | null;
+    hiddenAt?: Date | string | null;
+    scheduledWakeAt?: Date | string | null;
+    originId?: string | null;
+  };
+  agentInvokable: boolean;
+  wakeOnDemand: boolean;
+  hasActiveRun: boolean;
+  hasPendingWakeup: boolean;
+  hasPendingQuotaRetry: boolean;
+  latestRun: {
+    status: string | null;
+    errorCode: string | null;
+    processLossRetryCount?: number | null;
+    contextSnapshot?: Record<string, unknown> | null;
+  } | null;
+}): boolean {
+  if (input.issue.status !== "in_progress") return false;
+  if (input.issue.priority !== "critical" && input.issue.priority !== "high") return false;
+  if (!input.issue.assigneeAgentId) return false;
+  if (input.issue.hiddenAt != null) return false;
+  if (input.issue.scheduledWakeAt != null) return false;
+  if (input.issue.originId?.startsWith("heartbeat-thread:")) return false;
+  if (!input.agentInvokable || !input.wakeOnDemand) return false;
+  if (input.hasActiveRun || input.hasPendingWakeup || input.hasPendingQuotaRetry) return false;
+
+  if (!input.latestRun) return true;
+  if (input.latestRun.status !== "failed" || input.latestRun.errorCode !== "process_lost") {
+    return false;
+  }
+
+  const ctx = parseObject(input.latestRun.contextSnapshot);
+  if (readNonEmptyString(ctx.processDetachedAt)) return false;
+  const cause = readNonEmptyString(ctx.processLostCause);
+  if (cause === "detached_stale") return false;
+  if (
+    cause === "self_died" &&
+    (input.latestRun.processLossRetryCount ?? 0) >= MAX_SELF_DEATH_PROCESS_LOSS_RETRIES
+  ) {
+    return false;
+  }
+  if (readNonNegativeInt(ctx.serverRestartRetryCount) >= MAX_SERVER_RESTART_PROCESS_LOSS_RETRIES) {
+    return false;
+  }
+  return true;
 }
 
 export function isTransientDbInfraError(message: string): boolean {
@@ -1975,16 +2042,27 @@ export function heartbeatService(db: Db) {
     run: typeof heartbeatRuns.$inferSelect,
     agent: typeof agents.$inferSelect,
     now: Date,
+    opts?: { killedByServerRestart?: boolean },
   ) {
     const contextSnapshot = parseObject(run.contextSnapshot);
     const issueId = readNonEmptyString(contextSnapshot.issueId);
     const taskKey = deriveTaskKeyWithHeartbeatFallback(contextSnapshot, null);
     const sessionBefore = await resolveSessionBeforeForWakeup(agent, taskKey);
-    const retryContextSnapshot = {
+    const killedByServerRestart = opts?.killedByServerRestart === true;
+    const prevRestartRetryCount = readNonNegativeInt(contextSnapshot.serverRestartRetryCount);
+    const nextServerRestartRetryCount = killedByServerRestart
+      ? prevRestartRetryCount + 1
+      : prevRestartRetryCount;
+    const nextProcessLossRetryCount = killedByServerRestart
+      ? (run.processLossRetryCount ?? 0)
+      : (run.processLossRetryCount ?? 0) + 1;
+    const retryContextSnapshot: Record<string, unknown> = {
       ...contextSnapshot,
       retryOfRunId: run.id,
       wakeReason: "process_lost_retry",
       retryReason: "process_lost",
+      processLostCause: killedByServerRestart ? "server_restart" : "self_died",
+      ...(nextServerRestartRetryCount > 0 ? { serverRestartRetryCount: nextServerRestartRetryCount } : {}),
     };
 
     const queued = await db.transaction(async (tx) => {
@@ -2020,7 +2098,7 @@ export function heartbeatService(db: Db) {
           contextSnapshot: retryContextSnapshot,
           sessionIdBefore: sessionBefore,
           retryOfRunId: run.id,
-          processLossRetryCount: (run.processLossRetryCount ?? 0) + 1,
+          processLossRetryCount: nextProcessLossRetryCount,
           updatedAt: now,
         })
         .returning()
@@ -2065,9 +2143,14 @@ export function heartbeatService(db: Db) {
       eventType: "lifecycle",
       stream: "system",
       level: "warn",
-      message: "Queued automatic retry after orphaned child process was confirmed dead",
+      message: killedByServerRestart
+        ? "Queued automatic retry after server restart interrupted child process"
+        : "Queued automatic retry after orphaned child process was confirmed dead",
       payload: {
         retryOfRunId: run.id,
+        ...(killedByServerRestart
+          ? { killedByServerRestart: true, serverRestartRetryCount: nextServerRestartRetryCount }
+          : {}),
       },
     });
 
@@ -2657,7 +2740,7 @@ export function heartbeatService(db: Db) {
     return { due: rows.length, fired };
   }
 
-  async function reapOrphanedRuns(opts?: { staleThresholdMs?: number }) {
+  async function reapOrphanedRuns(opts?: { staleThresholdMs?: number; serverRestart?: boolean }) {
     const staleThresholdMs = opts?.staleThresholdMs ?? 0;
     const now = new Date();
 
@@ -2833,6 +2916,7 @@ export function heartbeatService(db: Db) {
                   error: staleMsg,
                   errorCode: "process_lost",
                   finishedAt: now,
+                  contextSnapshot: sql`coalesce(${heartbeatRuns.contextSnapshot}, '{}'::jsonb) || jsonb_build_object('processLostCause', 'detached_stale'::text)` as unknown as Record<string, unknown>,
                 },
                 { expectedStatus: "running" },
               );
@@ -2887,11 +2971,16 @@ export function heartbeatService(db: Db) {
 
       // Không retry lượt đã từng `process_detached`: tiến trình sống qua restart rồi tự exit ⇒ có
       // thể đã làm xong việc ra ngoài (đăng bài...) mà server không thấy → chạy lại = đăng đôi.
+      const killedByServerRestart = Boolean(opts?.serverRestart) && !hasMapEntry;
+      const runContext = parseObject(run.contextSnapshot);
+      const serverRestartRetryCount = readNonNegativeInt(runContext.serverRestartRetryCount);
       let shouldRetry = shouldRetryOrphanedRun({
         tracksLocalChild,
         processPid: run.processPid,
         processLossRetryCount: run.processLossRetryCount,
         errorCode: run.errorCode,
+        killedByServerRestart,
+        serverRestartRetryCount,
       });
 
       // errorCode có thể đã bị clearDetachedRunWarning dọn khi tiến trình báo hoạt động lại →
@@ -2938,15 +3027,21 @@ export function heartbeatService(db: Db) {
         ? `Process lost -- child pid ${run.processPid} is no longer running`
         : "Process lost -- server may have restarted";
 
+      const retryErrorMessage = killedByServerRestart
+        ? `${baseMessage}; server restarted — retrying once`
+        : `${baseMessage}; retrying once`;
+      const processLostCause = killedByServerRestart ? "server_restart" : "self_died";
+
       // Chiếm dòng có điều kiện status='running' → 2 reaper chạy song song chỉ 1 bên thắng,
       // bên thua bỏ qua (không enqueue retry đôi).
       let finalizedRun = await setRunStatus(
         run.id,
         "failed",
         {
-          error: shouldRetry ? `${baseMessage}; retrying once` : baseMessage,
+          error: shouldRetry ? retryErrorMessage : baseMessage,
           errorCode: "process_lost",
           finishedAt: now,
+          contextSnapshot: sql`coalesce(${heartbeatRuns.contextSnapshot}, '{}'::jsonb) || jsonb_build_object('processLostCause', ${processLostCause}::text)` as unknown as Record<string, unknown>,
         },
         { expectedStatus: "running" },
       );
@@ -2959,7 +3054,7 @@ export function heartbeatService(db: Db) {
       }
       await setWakeupStatus(run.wakeupRequestId, "failed", {
         finishedAt: now,
-        error: shouldRetry ? `${baseMessage}; retrying once` : baseMessage,
+        error: shouldRetry ? retryErrorMessage : baseMessage,
       });
       if (!finalizedRun) finalizedRun = await getRun(run.id);
       if (!finalizedRun) continue;
@@ -2968,7 +3063,7 @@ export function heartbeatService(db: Db) {
       if (shouldRetry) {
         const agent = await getAgentConfirmed(run.agentId, run.id);
         if (agent) {
-          retriedRun = await enqueueProcessLossRetry(finalizedRun, agent, now);
+          retriedRun = await enqueueProcessLossRetry(finalizedRun, agent, now, { killedByServerRestart });
         }
       } else {
         await releaseIssueExecutionAndPromote(finalizedRun);
@@ -2998,6 +3093,283 @@ export function heartbeatService(db: Db) {
       logger.warn({ reapedCount: reaped.length, runIds: reaped }, "reaped orphaned heartbeat runs");
     }
     return { reaped: reaped.length, runIds: reaped };
+  }
+
+  async function requeueOrphanedUrgentIssues() {
+    const candidates = await boundedPoll(db, (tx) =>
+      tx
+        .select({
+          id: issues.id,
+          companyId: issues.companyId,
+          priority: issues.priority,
+          status: issues.status,
+          assigneeAgentId: issues.assigneeAgentId,
+          hiddenAt: issues.hiddenAt,
+          scheduledWakeAt: issues.scheduledWakeAt,
+          originId: issues.originId,
+          projectId: issues.projectId,
+          executionRunId: issues.executionRunId,
+        })
+        .from(issues)
+        .where(
+          and(
+            eq(issues.status, "in_progress"),
+            inArray(issues.priority, [...URGENT_STARTUP_RECOVERY_PRIORITIES]),
+            isNotNull(issues.assigneeAgentId),
+            isNull(issues.hiddenAt),
+            isNull(issues.scheduledWakeAt),
+          ),
+        ),
+    );
+    if (candidates.length === 0) {
+      return { checked: 0, requeued: 0, runIds: [] as string[] };
+    }
+
+    const agentIds = [...new Set(candidates.map((c) => c.assigneeAgentId).filter((id): id is string => Boolean(id)))];
+    const companyIds = [...new Set(candidates.map((c) => c.companyId))];
+
+    const [agentRows, runtimeRows, activeRuns, pendingWakeups] = await boundedPoll(db, (tx) =>
+      Promise.all([
+        tx.select().from(agents).where(uuidAny(agents.id, agentIds)),
+        tx
+          .select({
+            agentId: agentRuntimeState.agentId,
+            stateJson: agentRuntimeState.stateJson,
+          })
+          .from(agentRuntimeState)
+          .where(uuidAny(agentRuntimeState.agentId, agentIds)),
+        tx
+          .select({
+            id: heartbeatRuns.id,
+            issueId: sql<string | null>`${heartbeatRuns.contextSnapshot} ->> 'issueId'`,
+          })
+          .from(heartbeatRuns)
+          .where(and(uuidAny(heartbeatRuns.companyId, companyIds), inArray(heartbeatRuns.status, ["queued", "running"]))),
+        tx
+          .select({
+            id: agentWakeupRequests.id,
+            issueId: sql<string | null>`${agentWakeupRequests.payload} ->> 'issueId'`,
+          })
+          .from(agentWakeupRequests)
+          .where(
+            and(
+              uuidAny(agentWakeupRequests.companyId, companyIds),
+              inArray(agentWakeupRequests.status, ["queued", "claimed", "deferred_issue_execution"]),
+            ),
+          ),
+      ]),
+    );
+
+    const agentById = new Map(agentRows.map((a) => [a.id, a]));
+    const activeRunIds = new Set(activeRuns.map((r) => r.id));
+    const activeRunIssueIds = new Set(activeRuns.map((r) => r.issueId).filter((id): id is string => Boolean(id)));
+    const pendingWakeupIssueIds = new Set(pendingWakeups.map((w) => w.issueId).filter((id): id is string => Boolean(id)));
+    const quotaRetryIssueIds = new Set<string>();
+    for (const row of runtimeRows) {
+      const plan = readQuotaRetryPlan(parseObject(row.stateJson).quotaRetry);
+      if (plan?.issueId) quotaRetryIssueIds.add(plan.issueId);
+    }
+
+    const requeuedIds: string[] = [];
+    for (const issue of candidates) {
+      if (!issue.assigneeAgentId) continue;
+      const agent = agentById.get(issue.assigneeAgentId);
+      if (!agent) continue;
+
+      const policy = parseHeartbeatPolicy(agent);
+      const agentInvokable = !isHeartbeatSkipped(agent.status);
+      const hasActiveRun =
+        (Boolean(issue.executionRunId) && activeRunIds.has(issue.executionRunId!)) ||
+        activeRunIssueIds.has(issue.id);
+      const hasPendingWakeup = pendingWakeupIssueIds.has(issue.id);
+      const hasPendingQuotaRetry = quotaRetryIssueIds.has(issue.id);
+
+      if (!agentInvokable || !policy.wakeOnDemand || hasActiveRun || hasPendingWakeup || hasPendingQuotaRetry) {
+        continue;
+      }
+
+      try {
+        const latestRun = await db
+          .select({
+            id: heartbeatRuns.id,
+            status: heartbeatRuns.status,
+            errorCode: heartbeatRuns.errorCode,
+            processLossRetryCount: heartbeatRuns.processLossRetryCount,
+            contextSnapshot: heartbeatRuns.contextSnapshot,
+          })
+          .from(heartbeatRuns)
+          .where(
+            and(
+              eq(heartbeatRuns.companyId, issue.companyId),
+              eq(heartbeatRuns.agentId, issue.assigneeAgentId),
+              sql`${heartbeatRuns.contextSnapshot} ->> 'issueId' = ${issue.id}`,
+            ),
+          )
+          .orderBy(desc(heartbeatRuns.createdAt))
+          .limit(1)
+          .then((rows) => rows[0] ?? null);
+
+        if (
+          !shouldRequeueUrgentInProgressIssue({
+            issue,
+            agentInvokable,
+            wakeOnDemand: policy.wakeOnDemand,
+            hasActiveRun,
+            hasPendingWakeup,
+            hasPendingQuotaRetry,
+            latestRun,
+          })
+        ) {
+          continue;
+        }
+
+        const budgetBlock = await budgets.getInvocationBlock(issue.companyId, agent.id, {
+          issueId: issue.id,
+          projectId: issue.projectId,
+        });
+        if (budgetBlock) continue;
+
+        const now = new Date();
+        const prevRestartCount = readNonNegativeInt(parseObject(latestRun?.contextSnapshot).serverRestartRetryCount);
+        const nextRestartCount = prevRestartCount + 1;
+        const keptProcessLossRetryCount = latestRun?.processLossRetryCount ?? 0;
+        const sessionBefore = await resolveSessionBeforeForWakeup(agent, issue.id);
+
+        const queuedRun = await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select id from issues where id = ${issue.id} and company_id = ${issue.companyId} for update`,
+          );
+          const freshIssue = await tx
+            .select({
+              id: issues.id,
+              status: issues.status,
+              assigneeAgentId: issues.assigneeAgentId,
+            })
+            .from(issues)
+            .where(and(eq(issues.id, issue.id), eq(issues.companyId, issue.companyId)))
+            .then((rows) => rows[0] ?? null);
+          if (!freshIssue || freshIssue.status !== "in_progress" || freshIssue.assigneeAgentId !== agent.id) {
+            return null;
+          }
+
+          const existingLiveRun = await tx
+            .select({ id: heartbeatRuns.id })
+            .from(heartbeatRuns)
+            .where(
+              and(
+                eq(heartbeatRuns.companyId, issue.companyId),
+                inArray(heartbeatRuns.status, ["queued", "running"]),
+                sql`${heartbeatRuns.contextSnapshot} ->> 'issueId' = ${issue.id}`,
+              ),
+            )
+            .limit(1)
+            .then((rows) => rows[0] ?? null);
+          if (existingLiveRun) return null;
+
+          const wakeupRequest = await tx
+            .insert(agentWakeupRequests)
+            .values({
+              companyId: issue.companyId,
+              agentId: agent.id,
+              source: "automation",
+              triggerDetail: "system",
+              reason: "process_lost_retry",
+              payload: {
+                issueId: issue.id,
+                startupUrgentRecovery: true,
+              },
+              status: "queued",
+              requestedByActorType: "system",
+              requestedByActorId: "startup-urgent-recovery",
+              updatedAt: now,
+            })
+            .returning()
+            .then((rows) => rows[0]);
+
+          const insertedRun = await tx
+            .insert(heartbeatRuns)
+            .values({
+              companyId: issue.companyId,
+              agentId: agent.id,
+              invocationSource: "automation",
+              triggerDetail: "system",
+              status: "queued",
+              wakeupRequestId: wakeupRequest.id,
+              contextSnapshot: {
+                issueId: issue.id,
+                taskId: issue.id,
+                taskKey: issue.id,
+                wakeReason: "process_lost_retry",
+                retryReason: "startup_urgent_recovery",
+                processLostCause: "server_restart",
+                serverRestartRetryCount: nextRestartCount,
+              },
+              sessionIdBefore: sessionBefore,
+              retryOfRunId: latestRun?.id ?? null,
+              processLossRetryCount: keptProcessLossRetryCount,
+              updatedAt: now,
+            })
+            .returning()
+            .then((rows) => rows[0]);
+
+          await tx
+            .update(agentWakeupRequests)
+            .set({
+              runId: insertedRun.id,
+              updatedAt: now,
+            })
+            .where(eq(agentWakeupRequests.id, wakeupRequest.id));
+
+          await tx
+            .update(issues)
+            .set({
+              executionRunId: insertedRun.id,
+              executionAgentNameKey: normalizeAgentNameKey(agent.name),
+              executionLockedAt: now,
+              updatedAt: now,
+            })
+            .where(eq(issues.id, issue.id));
+
+          return insertedRun;
+        });
+
+        if (!queuedRun) continue;
+
+        requeuedIds.push(queuedRun.id);
+        publishLiveEvent({
+          companyId: queuedRun.companyId,
+          type: "heartbeat.run.queued",
+          payload: {
+            runId: queuedRun.id,
+            agentId: queuedRun.agentId,
+            invocationSource: queuedRun.invocationSource,
+            triggerDetail: queuedRun.triggerDetail,
+            wakeupRequestId: queuedRun.wakeupRequestId,
+          },
+        });
+        await appendRunEvent(queuedRun, 1, {
+          eventType: "lifecycle",
+          stream: "system",
+          level: "warn",
+          message: "Queued startup recovery run for urgent in-progress issue with 0 queued runs",
+          payload: {
+            issueId: issue.id,
+            priority: issue.priority,
+            serverRestartRetryCount: nextRestartCount,
+          },
+        });
+      } catch (err) {
+        logger.warn({ err, issueId: issue.id }, "startup urgent issue recovery failed for issue");
+      }
+    }
+
+    if (requeuedIds.length > 0) {
+      logger.warn(
+        { requeuedCount: requeuedIds.length, runIds: requeuedIds },
+        "requeued urgent in-progress issues with 0 queued runs after startup",
+      );
+    }
+    return { checked: candidates.length, requeued: requeuedIds.length, runIds: requeuedIds };
   }
 
   async function resumeQueuedRuns() {
@@ -5472,6 +5844,8 @@ export function heartbeatService(db: Db) {
     reportRunActivity: clearDetachedRunWarning,
 
     reapOrphanedRuns,
+
+    requeueOrphanedUrgentIssues,
 
     resumeQueuedRuns,
 

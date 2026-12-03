@@ -676,13 +676,18 @@ export async function startServer(): Promise<StartedServer> {
     const scheduledIssueWakeups = scheduledIssueWakeupService(db as any, { heartbeat });
   
     // Reap orphaned running runs at startup while in-memory execution state is empty,
-    // then resume any persisted queued runs that were waiting on the previous process.
-    void heartbeat
-      .reapOrphanedRuns()
-      .then(() => heartbeat.resumeQueuedRuns())
-      .catch((err) => {
-        logger.error({ err }, "startup heartbeat recovery failed");
-      });
+    // requeue any urgent in_progress issues left with 0 queued runs, then resume queued runs.
+    let startupRecoveryCompleted = false;
+    const runStartupHeartbeatRecovery = async () => {
+      await heartbeat.reapOrphanedRuns({ serverRestart: true });
+      await heartbeat.requeueOrphanedUrgentIssues();
+      startupRecoveryCompleted = true;
+      await heartbeat.resumeQueuedRuns();
+    };
+
+    void runStartupHeartbeatRecovery().catch((err) => {
+      logger.error({ err }, "startup heartbeat recovery failed");
+    });
 
     // F1 (plan 2026-08-18 pooler-stall): SINGLE-FLIGHT per tick job. Trước fix, mỗi 30s
     // setInterval ném 4 job DB (tickTimers / tickScheduledTriggers / tickScheduledIssueWakeups /
@@ -813,9 +818,15 @@ export async function startServer(): Promise<StartedServer> {
       // Periodically reap orphaned runs (5-min staleness threshold) and make sure
       // persisted queued work is still being driven forward.
       scheduleStaggeredTickJob("recovery", "periodic heartbeat recovery", () =>
-        heartbeat
-          .reapOrphanedRuns({ staleThresholdMs: 5 * 60 * 1000 })
-          .then(() => heartbeat.resumeQueuedRuns()),
+        (startupRecoveryCompleted
+          ? heartbeat.reapOrphanedRuns({ staleThresholdMs: 5 * 60 * 1000 })
+          : heartbeat
+              .reapOrphanedRuns({ serverRestart: true })
+              .then(() => heartbeat.requeueOrphanedUrgentIssues())
+              .then(() => {
+                startupRecoveryCompleted = true;
+              })
+        ).then(() => heartbeat.resumeQueuedRuns()),
       );
     };
 
