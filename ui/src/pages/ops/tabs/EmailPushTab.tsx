@@ -1,8 +1,8 @@
 // Tab 4: Email & Push — V3: send_daily_newsletter ĐÃ TẮT, dùng drip sequence
 
 import { useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { Eye, Pencil, Play, Loader2, AlertTriangle, Bot } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { Eye, Pencil, AlertTriangle, Bot, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { useToast } from "@/context/ToastContext";
@@ -33,15 +33,6 @@ export function EmailPushTab() {
       return res.json();
     },
     staleTime: 60_000,
-  });
-
-  const execMut = useMutation({
-    mutationFn: async (script: string) => {
-      const res = await fetchOk(`/api/ops/content-pipeline/execute/${script}`, { method: "POST", headers: { "Content-Type": "application/json" } }, "Lỗi");
-      return res.json();
-    },
-    onSuccess: () => pushToast({ title: "Đã trigger script", tone: "success" }),
-    onError: (e: Error) => pushToast({ title: e.message, tone: "error" }),
   });
 
   return (
@@ -79,13 +70,6 @@ export function EmailPushTab() {
             <div>
               <div className="text-sm font-medium">send-email (Edge Function)</div>
               <div className="text-[10px] text-muted-foreground">HTTP POST · 14+ templates · Resend API · partnership@gemral.com</div>
-            </div>
-            <span className="text-[10px] bg-green-500/10 text-green-600 px-2 py-0.5 rounded-full font-medium">Active</span>
-          </div>
-          <div className="flex items-center justify-between p-3 border rounded-lg">
-            <div>
-              <div className="text-sm font-medium">process_email_queue.py</div>
-              <div className="text-[10px] text-muted-foreground">Đọc email_automation_queue → gửi qua edge function</div>
             </div>
             <span className="text-[10px] bg-green-500/10 text-green-600 px-2 py-0.5 rounded-full font-medium">Active</span>
           </div>
@@ -141,18 +125,28 @@ export function EmailPushTab() {
       {/* Push */}
       <Card className="p-4">
         <h3 className="text-sm font-semibold mb-3">Push Notifications</h3>
-        <div className="flex items-center justify-between p-3 border rounded-lg">
-          <div>
-            <div className="text-sm font-medium">daily_pipeline_orchestrator.py --stage push</div>
-            <div className="text-[10px] text-muted-foreground">09:00 hàng ngày · Expo Push API</div>
+        <div className="space-y-2">
+          <div className="flex items-center justify-between p-3 border rounded-lg">
+            <div>
+              <div className="text-sm font-medium">notification-scheduler → send-push-notification</div>
+              <div className="text-[10px] text-muted-foreground">Luồng A · Tự động qua bảng notification_schedule khi duyệt bài trên Notion</div>
+            </div>
+            <span className="text-[10px] bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 px-2 py-0.5 rounded-full font-medium">Active</span>
           </div>
-          <div className="flex items-center gap-2">
-            <Button size="sm" disabled={execMut.isPending} onClick={() => execMut.mutate("daily_push")}>
-              {execMut.isPending ? <Loader2 className="h-3 w-3 animate-spin mr-1" /> : <Play className="h-3 w-3 mr-1" />} Gửi push ngay
+          <div className="flex items-center justify-between p-3 border rounded-lg bg-muted/30">
+            <div>
+              <div className="text-sm font-medium">Luồng B Push 09:00 (GemPushDaily)</div>
+              <div className="text-[10px] text-muted-foreground">Đã cho nghỉ ngày 2026-12-03 (GEM-3299) — script cũ đã gỡ bỏ.</div>
+            </div>
+            <span className="text-[10px] bg-muted text-muted-foreground px-2 py-0.5 rounded-full font-medium">Đã nghỉ</span>
+          </div>
+          <div className="flex items-center gap-2 pt-1">
+            <Button size="sm" variant="outline" onClick={() => navigate('/ops/sop-engine?sop=DST-005')}>
+              <ExternalLink className="h-3 w-3 mr-1" /> Xem SOP DST-005
             </Button>
             <Button size="sm" variant="ghost" onClick={async () => {
               try {
-                await fetchOk("/api/ops/content-pipeline/delegate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ agent_slug: "email-crm-manager", task: "Gửi push notification cho hôm nay" }) }, "Lỗi giao việc");
+                await fetchOk("/api/ops/content-pipeline/delegate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ agent_slug: "email-crm-manager", task: "Kiểm tra hàng đợi notification_schedule và trạng thái Push Luồng A" }) }, "Lỗi giao việc");
                 pushToast({ title: "Đã giao cho Email CRM Manager", tone: "success" });
               } catch (e: any) { pushToast({ title: e?.message || "Lỗi giao việc", tone: "error" }); }
             }}><Bot className="h-3 w-3 mr-1" /> Giao agent</Button>

@@ -33,13 +33,12 @@ const STAGES = [
   { id: "engage", name: "Engage", color: "bg-amber-500", description: "Community Engagement Agent trả lời comments", script: null, defaultAgent: "community-engagement" },
   { id: "analytics", name: "Analytics", color: "bg-gray-500", description: "Data Analyst pull engagement metrics weekly", script: null, defaultAgent: "data-analyst" },
   { id: "email", name: "Email", color: "bg-pink-500", description: "⚠️ Drip sequence system (edge functions + pg_cron). send_daily_newsletter.py ĐÃ TẮT.", script: null, defaultAgent: "email-crm-manager" },
-  { id: "push", name: "Push", color: "bg-indigo-500", description: "daily_pipeline_orchestrator.py --stage push", script: "daily_push", defaultAgent: "email-crm-manager" },
+  { id: "push", name: "Push", color: "bg-indigo-500", description: "Luồng A tự động (notification_schedule → edge notification-scheduler → send-push-notification). Luồng B 09:00 đã cho nghỉ (GEM-3299).", script: null, defaultAgent: "email-crm-manager" },
 ];
 
 const SCRIPTS = [
   { key: "pipeline_audit", name: "Pipeline Audit", schedule: "07:00 hàng ngày", defaultAgent: "ceo", status: "active" as const },
   { key: "daily_email", name: "Email 8 segments", schedule: "08:00 hàng ngày", defaultAgent: "email-crm-manager", status: "disabled" as const, note: "Script đã tắt. Email dùng drip sequence (edge functions + pg_cron #19)." },
-  { key: "daily_push", name: "Push Notifications", schedule: "09:00 hàng ngày", defaultAgent: "email-crm-manager", status: "active" as const },
   { key: "daily_post", name: "Facebook Posts", schedule: "10:00, 17:00, 19:45", defaultAgent: "social-media-manager", status: "active" as const },
   { key: "compose_images", name: "Tạo hình ảnh", schedule: "Theo yêu cầu", defaultAgent: "designer", status: "active" as const },
   { key: "batch_generate", name: "Batch Generate", schedule: "Thứ 2 06:00", defaultAgent: "content-strategist", status: "active" as const },
@@ -231,6 +230,13 @@ export function PipelineTab({ onSwitchTab }: { onSwitchTab?: (tab: string) => vo
                   <div className="flex items-center gap-2 p-2 border rounded bg-background"><span className="text-green-500">●</span> waitlist-email-nurture — pg_cron #17, daily 01:00 UTC</div>
                   <div className="flex items-center gap-2 p-2 border rounded bg-background"><span className="text-green-500">●</span> send-email — 14+ templates, Resend API</div>
                   <Button size="sm" variant="outline" onClick={() => onSwitchTab?.("email")}>📊 Xem email stats</Button>
+                </div>
+              )}
+              {stage.id === "push" && (
+                <div className="space-y-1.5 text-xs">
+                  <div className="flex items-center gap-2 p-2 border rounded bg-background"><span className="text-emerald-600 dark:text-emerald-400">●</span> Luồng A tự động — notification_schedule → notification-scheduler → send-push-notification</div>
+                  <div className="flex items-center gap-2 p-2 border rounded bg-muted/40 text-muted-foreground"><span>○</span> Luồng B Push 09:00 (GemPushDaily) — đã cho nghỉ (GEM-3299)</div>
+                  <Button size="sm" variant="outline" onClick={() => onSwitchTab?.("email")}>🔔 Xem Email & Push</Button>
                 </div>
               )}
             </div>

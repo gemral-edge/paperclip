@@ -387,13 +387,12 @@ router.put('/content-pipeline/jobs/:id/output', async (req, res) => {
 
 // Script Execution — CHILD_PROCESS SPAWN + SSE STREAM
 // Scripts paths — THẬT từ SOP-CONTENT-PIPELINE.md
-const SCRIPTS_CONFIG: Record<string, { path: string; cwd: string; args: string[]; label: string }> = {
+export const SCRIPTS_CONFIG: Record<string, { path: string; cwd: string; args: string[]; label: string }> = {
   'batch_generate': { path: 'scripts/batch_processor.py', cwd: CC_CWD, args: ['batch'], label: 'Batch Generate' },
   'daily_post': { path: 'scripts/daily_facebook_post.py', cwd: CPS_ROOT, args: [], label: 'Facebook Posts' },
   'pipeline_audit': { path: 'scripts/daily_pipeline_audit.py', cwd: CPS_ROOT, args: [], label: 'Pipeline Audit' },
   'daily_email': { path: 'scripts/send_daily_newsletter.py', cwd: CPS_ROOT, args: [], label: 'Email Segments' },
-  'daily_push': { path: 'scripts/daily_pipeline_orchestrator.py', cwd: CPS_ROOT, args: ['--stage', 'push'], label: 'Push Notifications' },
-  'compose_images': { path: 'agents/designer/scripts/social_image_composer.py', cwd: CPS_ROOT, args: [], label: 'Image Composer' },
+  'compose_images': { path: 'agents/social-media-manager/scripts/social_image_composer.py', cwd: CPS_ROOT, args: [], label: 'Image Composer' },
   'weekly_plan': { path: 'scripts/weekly_content_queue.py', cwd: CPS_ROOT, args: ['--create-plan'], label: 'Weekly Plan' },
   'weekly_queue': { path: 'scripts/weekly_content_queue.py', cwd: CPS_ROOT, args: ['--from-plan'], label: 'Weekly Queue' },
   'schedule_test_one': { path: 'scripts/schedule_meta_business_suite.py', cwd: CPS_ROOT, args: ['--weeks', '2', '--test-one'], label: 'Schedule Test' },
@@ -403,13 +402,37 @@ const SCRIPTS_CONFIG: Record<string, { path: string; cwd: string; args: string[]
   'schedule_all': { path: 'scripts/schedule_meta_business_suite.py', cwd: CPS_ROOT, args: ['--weeks', '2'], label: 'Schedule All' },
 };
 
+export const RETIRED_SCRIPTS: Record<string, { message: string; replacement: string; retiredAt: string }> = {
+  'daily_push': {
+    message: 'Luồng B Push 09:00 (daily_pipeline_orchestrator.py --stage push) đã cho nghỉ ngày 2026-12-03 (GEM-3299).',
+    replacement: 'Luồng A tự động: notification_schedule → edge notification-scheduler → send-push-notification',
+    retiredAt: '2026-12-03',
+  },
+};
+
 router.post('/content-pipeline/execute/:script', (req, res) => {
   const scriptKey = req.params.script;
+  const retired = RETIRED_SCRIPTS[scriptKey];
+  if (retired) {
+    return res.status(410).json({
+      error: retired.message,
+      retired: true,
+      retiredAt: retired.retiredAt,
+      replacement: retired.replacement,
+    });
+  }
+
   const config = SCRIPTS_CONFIG[scriptKey];
 
   if (!config) {
     return res.status(400).json({ error: `Script không hợp lệ: ${scriptKey}. Hợp lệ: ${Object.keys(SCRIPTS_CONFIG).join(', ')}` });
   }
+
+  const rawArgs = req.body?.args;
+  if (rawArgs !== undefined && (!Array.isArray(rawArgs) || !rawArgs.every((a: unknown) => typeof a === 'string' && !a.includes('\0')))) {
+    return res.status(400).json({ error: 'Tham số args phải là mảng chuỗi hợp lệ' });
+  }
+  const extraArgs: string[] = rawArgs ?? [];
 
   const scriptPath = path.resolve(config.cwd, config.path);
   if (!fs.existsSync(scriptPath)) {
@@ -422,7 +445,6 @@ router.post('/content-pipeline/execute/:script', (req, res) => {
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders();
 
-  const extraArgs = req.body?.args || [];
   const proc = spawn('python', [scriptPath, ...config.args, ...extraArgs], {
     cwd: config.cwd,
     env: { ...process.env, PYTHONUTF8: '1' },

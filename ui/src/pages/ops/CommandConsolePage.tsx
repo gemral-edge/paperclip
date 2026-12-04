@@ -13,7 +13,7 @@ interface LogEntry {
 }
 
 const HELP_TEXT = `Lenh co san:
-  run <script>     — Chay script (pipeline_audit, daily_push, batch_generate...)
+  run <script>     — Chay script (pipeline_audit, daily_post, batch_generate...)
   delegate <agent> <task> — Giao viec cho agent
   status           — Xem trang thai pipeline
   jobs             — Xem generation jobs
