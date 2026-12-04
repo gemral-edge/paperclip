@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useParams } from "react-router-dom";
 import { useNavigate } from "../../lib/router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -68,6 +68,20 @@ export function AgentEditPage() {
     conversation_id: "",
   });
   const [saved, setSaved] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [isCloning, setIsCloning] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const aliveRef = useRef(true);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    };
+  }, []);
 
   // Load existing agent data (edit mode)
   const { data: agent, isLoading, error: agentError, refetch: refetchAgent } = useQuery({
@@ -126,14 +140,32 @@ export function AgentEditPage() {
       return agentConfigsApi.update(slug!, form);
     },
     onSuccess: (data) => {
+      if (!aliveRef.current) return;
+      setFormError(null);
       qc.invalidateQueries({ queryKey: ["agent-configs"] });
       setSaved(true);
-      setTimeout(() => setSaved(false), 2000);
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = setTimeout(() => {
+        if (aliveRef.current) setSaved(false);
+      }, 2000);
       if (isCreate && data?.slug) {
         navigate(`/agents-config/${data.slug}/edit`, { replace: true });
       }
     },
   });
+
+  function handleSave() {
+    if (isCreate && !form.slug.trim()) {
+      setFormError("Vui lòng nhập slug định danh cho agent.");
+      return;
+    }
+    if (!form.display_name.trim()) {
+      setFormError("Vui lòng nhập tên hiển thị của agent.");
+      return;
+    }
+    setFormError(null);
+    saveMut.mutate();
+  }
 
   function updateField<K extends keyof typeof form>(key: K, value: (typeof form)[K]) {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -200,8 +232,8 @@ export function AgentEditPage() {
     <div className="p-6 max-w-2xl mx-auto space-y-6">
       {/* Header */}
       <div className="flex items-center gap-3">
-        <Button variant="ghost" size="sm" onClick={() => navigate("/ops/sop-engine")}>
-          <ArrowLeft className="h-4 w-4" />
+        <Button variant="ghost" size="sm" aria-label="Quay lại" onClick={() => navigate("/ops/sop-engine")}>
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
         </Button>
         <div>
           <h1 className="text-lg font-semibold">
@@ -215,8 +247,11 @@ export function AgentEditPage() {
 
       {/* Tabs */}
       {!isCreate && (
-        <div className="flex gap-1 border-b">
+        <div role="tablist" aria-label="Cấu hình và tệp Agent" className="flex gap-1 border-b">
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "config"}
             className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
               activeTab === "config"
                 ? "border-primary text-primary"
@@ -224,10 +259,13 @@ export function AgentEditPage() {
             }`}
             onClick={() => setActiveTab("config")}
           >
-            <Settings className="h-3.5 w-3.5 inline mr-1.5" />
+            <Settings className="h-3.5 w-3.5 inline mr-1.5" aria-hidden="true" />
             Cấu hình
           </button>
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "files"}
             className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
               activeTab === "files"
                 ? "border-primary text-primary"
@@ -235,7 +273,7 @@ export function AgentEditPage() {
             }`}
             onClick={() => setActiveTab("files")}
           >
-            <FileText className="h-3.5 w-3.5 inline mr-1.5" />
+            <FileText className="h-3.5 w-3.5 inline mr-1.5" aria-hidden="true" />
             Tệp Agent
           </button>
         </div>
@@ -713,42 +751,72 @@ export function AgentEditPage() {
       </FormSection>
 
       {/* Action buttons */}
-      <div className="flex items-center justify-between pt-4 border-t">
-        <div className="flex items-center gap-3">
-          <Button onClick={() => saveMut.mutate()} disabled={saveMut.isPending}>
+      {formError && (
+        <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+          {formError}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t">
+        <div className="flex flex-wrap items-center gap-3">
+          <Button onClick={handleSave} disabled={saveMut.isPending || isCloning || isDeleting}>
             {saveMut.isPending ? (
               <>
-                <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
+                <Loader2 className="h-4 w-4 mr-1.5 animate-spin" aria-hidden="true" />
                 Đang lưu...
               </>
             ) : (
               <>
-                <Save className="h-4 w-4 mr-1.5" />
+                <Save className="h-4 w-4 mr-1.5" aria-hidden="true" />
                 {isCreate ? "Tạo agent" : "Lưu thay đổi"}
               </>
             )}
           </Button>
           {!isCreate && (
             <>
-              <Button variant="outline" onClick={async () => {
-                const r = await fetch(`/api/channels/agent-configs/${slug}/clone`, { method: "POST" });
-                if (r.ok) {
-                  const d = await r.json();
-                  navigate(`/agents-config/${d.slug || d.data?.slug}/edit`);
-                }
-              }}>
-                <Copy className="h-4 w-4 mr-1.5" />
-                Nhân bản
+              <Button
+                variant="outline"
+                disabled={isCloning || saveMut.isPending || isDeleting}
+                onClick={async () => {
+                  if (isCloning) return;
+                  setIsCloning(true);
+                  try {
+                    const r = await fetch(`/api/channels/agent-configs/${slug}/clone`, { method: "POST" });
+                    if (!aliveRef.current) return;
+                    if (r.ok) {
+                      const d = await r.json();
+                      const nextSlug = d.slug || d.data?.slug;
+                      if (nextSlug) {
+                        navigate(`/agents-config/${nextSlug}/edit`);
+                      }
+                    } else {
+                      const err = await r.json().catch(() => ({ error: "Không thể nhân bản agent" }));
+                      pushToast({ title: "Lỗi nhân bản agent", body: err.error || "Vui lòng thử lại.", tone: "error" });
+                    }
+                  } catch {
+                    if (aliveRef.current) {
+                      pushToast({ title: "Lỗi kết nối", body: "Không thể nhân bản agent.", tone: "error" });
+                    }
+                  } finally {
+                    if (aliveRef.current) setIsCloning(false);
+                  }
+                }}
+              >
+                {isCloning ? (
+                  <Loader2 className="h-4 w-4 mr-1.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Copy className="h-4 w-4 mr-1.5" aria-hidden="true" />
+                )}
+                {isCloning ? "Đang nhân bản..." : "Nhân bản"}
               </Button>
               <Button variant="outline" onClick={() => navigate(`/agents-config/${slug}/test`)}>
-                <Play className="h-4 w-4 mr-1.5" />
+                <Play className="h-4 w-4 mr-1.5" aria-hidden="true" />
                 Thử nghiệm
               </Button>
             </>
           )}
           {saved && (
-            <span className="text-sm text-green-600 flex items-center gap-1">
-              <CheckCircle className="h-4 w-4" /> Đã lưu
+            <span role="status" className="text-sm text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+              <CheckCircle className="h-4 w-4" aria-hidden="true" /> Đã lưu
             </span>
           )}
           {saveMut.isError && (
@@ -758,23 +826,53 @@ export function AgentEditPage() {
           )}
         </div>
         {!isCreate && (
-          <Button variant="destructive" size="sm" onClick={async () => {
-            const r = await fetch(`/api/channels/agent-configs/${slug}`, { method: "DELETE" });
-            if (r.ok) {
-              qc.invalidateQueries({ queryKey: ["agent-configs"] });
-              navigate("/ops/sop-engine");
-            } else {
-              const err = await r.json().catch(() => ({ error: "Lỗi xóa agent" }));
-              pushToast({
-                title: "Không thể xóa agent",
-                body: err.error || "Có thể agent đang được gán cho kênh.",
-                tone: "error",
-              });
-            }
-          }}>
-            <Trash2 className="h-4 w-4 mr-1.5" />
-            Xóa
-          </Button>
+          confirmDelete ? (
+            <div role="alert" className="flex items-center gap-2">
+              <Button
+                variant="destructive"
+                size="sm"
+                disabled={isDeleting}
+                onClick={async () => {
+                  if (isDeleting) return;
+                  setIsDeleting(true);
+                  try {
+                    const r = await fetch(`/api/channels/agent-configs/${slug}`, { method: "DELETE" });
+                    if (!aliveRef.current) return;
+                    if (r.ok) {
+                      qc.invalidateQueries({ queryKey: ["agent-configs"] });
+                      navigate("/ops/sop-engine");
+                    } else {
+                      const err = await r.json().catch(() => ({ error: "Lỗi xóa agent" }));
+                      pushToast({
+                        title: "Không thể xóa agent",
+                        body: err.error || "Có thể agent đang được gán cho kênh.",
+                        tone: "error",
+                      });
+                      setConfirmDelete(false);
+                    }
+                  } catch {
+                    if (aliveRef.current) {
+                      pushToast({ title: "Lỗi kết nối", body: "Không thể xóa agent.", tone: "error" });
+                      setConfirmDelete(false);
+                    }
+                  } finally {
+                    if (aliveRef.current) setIsDeleting(false);
+                  }
+                }}
+              >
+                {isDeleting ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" aria-hidden="true" /> : <Trash2 className="h-4 w-4 mr-1.5" aria-hidden="true" />}
+                {isDeleting ? "Đang xóa..." : "Xác nhận xóa"}
+              </Button>
+              <Button variant="ghost" size="sm" disabled={isDeleting} onClick={() => setConfirmDelete(false)}>
+                Hủy
+              </Button>
+            </div>
+          ) : (
+            <Button variant="destructive" size="sm" onClick={() => setConfirmDelete(true)}>
+              <Trash2 className="h-4 w-4 mr-1.5" aria-hidden="true" />
+              Xóa
+            </Button>
+          )
         )}
       </div>
 
@@ -790,6 +888,11 @@ export function AgentEditPage() {
           color: hsl(var(--foreground));
           outline: none;
           transition: box-shadow 0.15s;
+        }
+        @media (max-width: 639px) {
+          .input-field {
+            font-size: max(16px, 0.875rem);
+          }
         }
         .input-field:focus {
           box-shadow: 0 0 0 1px hsl(var(--ring));
