@@ -120,7 +120,7 @@ class LogStream {
       data: full,
     });
     try {
-      await supabase.from('agent_training_logs').insert({
+      const { error } = await supabase.from('agent_training_logs').insert({
         session_id: this.sessionId,
         turn_no: entry.turn_no ?? null,
         role: entry.role ?? null,
@@ -132,6 +132,9 @@ class LogStream {
         duration_ms: entry.duration_ms ?? null,
         meta: entry.meta ?? null,
       });
+      if (error) {
+        console.warn(`[Training/Log] persist failed:`, error.code ?? 'UNKNOWN', error.message);
+      }
     } catch (err: any) {
       // Don't crash loop on log persistence failure
       console.warn(`[Training/Log] persist failed: ${err?.message ?? err}`);
@@ -1260,7 +1263,7 @@ class TrainingOrchestrator extends EventEmitter {
     toolResults?: any,
   ): Promise<void> {
     try {
-      await supabase.from('agent_training_turns').insert({
+      const { error } = await supabase.from('agent_training_turns').insert({
         session_id: sessionId,
         turn_no: turnNo,
         role,
@@ -1268,6 +1271,9 @@ class TrainingOrchestrator extends EventEmitter {
         tool_calls: toolCalls || null,
         tool_results: toolResults || null,
       });
+      if (error) {
+        console.warn(`[Training] appendTurn failed:`, error.code ?? 'UNKNOWN', error.message);
+      }
     } catch (err: any) {
       console.warn(`[Training] appendTurn failed: ${err.message}`);
     }

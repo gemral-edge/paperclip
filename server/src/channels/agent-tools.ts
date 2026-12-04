@@ -523,7 +523,7 @@ function normalizeEmail(e: string | undefined | null): string | null {
 
 async function writeAuditLog(call: ToolCall, ctx: ToolExecutionContext, result: ToolResult): Promise<void> {
   try {
-    await supabase.from('agent_tool_audit_log').insert({
+    const { error } = await supabase.from('agent_tool_audit_log').insert({
       agent_slug: ctx.agentSlug,
       session_key: ctx.sessionKey,
       tool_name: call.name,
@@ -533,6 +533,9 @@ async function writeAuditLog(call: ToolCall, ctx: ToolExecutionContext, result: 
       success: result.ok,
       error: result.error || null,
     });
+    if (error) {
+      console.warn(`[agent-tools] Audit log insert failed:`, error.code ?? 'UNKNOWN', error.message);
+    }
   } catch (err: any) {
     console.warn(`[agent-tools] Audit log insert failed: ${err.message}`);
   }

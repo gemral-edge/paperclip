@@ -26,6 +26,20 @@ export type CronOwnerType = 'paperclip_server' | 'agent' | 'user' | 'system' | '
 export type CronScheduleType = 'schtasks' | 'node_timer' | 'pg_cron' | 'external' | 'event_driven';
 export type CronRunStatus = 'success' | 'failed' | 'cancelled' | 'running' | 'timeout';
 
+export const CRON_REGISTRY_EVENT_TYPES = [
+  'registered',
+  'updated',
+  'enabled',
+  'disabled',
+  'deleted',
+  'execute_start',
+  'execute_complete',
+  'execute_failed',
+  'execute_cancelled',
+  'os_scanned',
+] as const;
+export type CronRegistryEventType = (typeof CRON_REGISTRY_EVENT_TYPES)[number];
+
 export type CronPriority = 'critical' | 'high' | 'normal' | 'low';
 export type CronLinkedEntityType =
   | 'task' | 'job' | 'issue' | 'sop' | 'pipeline'
@@ -94,16 +108,31 @@ export interface CronRegistryRow extends CronRegistryEntry {
 
 // ─── Internal helpers ─────────────────────────────────────────────────────
 
-async function logEvent(cronId: string, eventType: string, actor: string, detail: any = {}): Promise<void> {
+export async function logEvent(
+  cronId: string,
+  eventType: CronRegistryEventType,
+  actor: string,
+  detail: Record<string, unknown> = {},
+): Promise<boolean> {
   try {
-    await supabase.from('cron_registry_events').insert({
+    const { error } = await supabase.from('cron_registry_events').insert({
       cron_id: cronId,
       event_type: eventType,
       actor,
       detail,
     });
+    if (error) {
+      console.warn(
+        `[cron-registry] logEvent insert failed for ${cronId} (${eventType}):`,
+        error.code ?? 'UNKNOWN',
+        error.message,
+      );
+      return false;
+    }
+    return true;
   } catch (err: any) {
     console.warn(`[cron-registry] logEvent failed for ${cronId}:`, err?.message);
+    return false;
   }
 }
 
@@ -201,7 +230,10 @@ export async function unregisterCron(id: string, actor: string = 'system'): Prom
     }
   }
 
-  await supabase.from('cron_registry').delete().eq('id', id);
+  const { error: delErr } = await supabase.from('cron_registry').delete().eq('id', id);
+  if (delErr) {
+    console.warn(`[cron-registry] unregisterCron delete failed for ${id}:`, delErr.code ?? 'UNKNOWN', delErr.message);
+  }
   await logEvent(id, 'deleted', actor, { os_registered_as: existing.os_registered_as });
 }
 
@@ -260,10 +292,13 @@ export async function executeCronNow(
   }
 
   await logEvent(id, 'execute_start', actor, { manual: true });
-  await supabase
+  const { error: startUpdateErr } = await supabase
     .from('cron_registry')
     .update({ last_run_status: 'running', last_run_at: new Date().toISOString() })
     .eq('id', id);
+  if (startUpdateErr) {
+    console.warn(`[cron-registry] executeCronNow start update failed for ${id}:`, startUpdateErr.code ?? 'UNKNOWN', startUpdateErr.message);
+  }
 
   const startTime = Date.now();
   const cmdLine = row.execute_command || row.script_full_path!;
@@ -287,10 +322,13 @@ export async function executeCronNow(
 
     const pid = proc.pid;
     if (pid) {
-      // Fire-and-forget PID update; ignore failures.
+      // Fire-and-forget PID update; log if DB rejects.
       (async () => {
         try {
-          await supabase.from('cron_registry').update({ last_run_pid: pid }).eq('id', id);
+          const { error: pidErr } = await supabase.from('cron_registry').update({ last_run_pid: pid }).eq('id', id);
+          if (pidErr) {
+            console.warn(`[cron-registry] PID update failed for ${id}:`, pidErr.code ?? 'UNKNOWN', pidErr.message);
+          }
         } catch { /* ignore */ }
       })();
     }
@@ -333,7 +371,7 @@ export async function executeCronNow(
     });
 
     async function finalize(status: CronRunStatus, output: string, durationMs: number) {
-      await supabase
+      const { error: finErr } = await supabase
         .from('cron_registry')
         .update({
           last_run_status: status,
@@ -345,6 +383,9 @@ export async function executeCronNow(
           updated_at: new Date().toISOString(),
         })
         .eq('id', id);
+      if (finErr) {
+        console.warn(`[cron-registry] finalize update failed for ${id}:`, finErr.code ?? 'UNKNOWN', finErr.message);
+      }
       await logEvent(id, status === 'success' ? 'execute_complete' : 'execute_failed', actor, {
         duration_ms: durationMs,
         output_preview: output.slice(0, 300),
@@ -372,10 +413,13 @@ export async function cancelCron(id: string, actor: string = 'user'): Promise<bo
     console.warn(`[cron-registry] cancel kill warn:`, err?.message);
   }
 
-  await supabase
+  const { error: cancelErr } = await supabase
     .from('cron_registry')
     .update({ last_run_status: 'cancelled', last_run_pid: null })
     .eq('id', id);
+  if (cancelErr) {
+    console.warn(`[cron-registry] cancelCron update failed for ${id}:`, cancelErr.code ?? 'UNKNOWN', cancelErr.message);
+  }
 
   await logEvent(id, 'execute_cancelled', actor);
   return true;
@@ -462,15 +506,20 @@ export async function recordCronRun(
   result: { status: CronRunStatus; durationMs: number; output: string },
 ): Promise<void> {
   try {
-    const { data: row } = await supabase
+    const { data: row, error: readErr } = await supabase
       .from('cron_registry')
       .select('run_count, fail_count')
       .eq('id', id)
       .maybeSingle();
 
+    if (readErr) {
+      console.warn(`[cron-registry] recordCronRun read failed for ${id}:`, readErr.code ?? 'UNKNOWN', readErr.message);
+      return;
+    }
+
     if (!row) return; // cron not registered, skip silently
 
-    await supabase
+    const { error: updateErr } = await supabase
       .from('cron_registry')
       .update({
         last_run_at: new Date().toISOString(),
@@ -484,7 +533,11 @@ export async function recordCronRun(
       })
       .eq('id', id);
 
-    await logEvent(id, result.status === 'success' ? 'run_complete' : 'run_failed', 'node_timer', {
+    if (updateErr) {
+      console.warn(`[cron-registry] recordCronRun update failed for ${id}:`, updateErr.code ?? 'UNKNOWN', updateErr.message);
+    }
+
+    await logEvent(id, result.status === 'success' ? 'execute_complete' : 'execute_failed', 'node_timer', {
       duration_ms: result.durationMs,
       output_preview: result.output.slice(0, 300),
     });
