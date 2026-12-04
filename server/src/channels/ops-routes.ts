@@ -393,8 +393,6 @@ export const SCRIPTS_CONFIG: Record<string, { path: string; cwd: string; args: s
   'pipeline_audit': { path: 'scripts/daily_pipeline_audit.py', cwd: CPS_ROOT, args: [], label: 'Pipeline Audit' },
   'daily_email': { path: 'scripts/send_daily_newsletter.py', cwd: CPS_ROOT, args: [], label: 'Email Segments' },
   'compose_images': { path: 'agents/social-media-manager/scripts/social_image_composer.py', cwd: CPS_ROOT, args: [], label: 'Image Composer' },
-  'weekly_plan': { path: 'scripts/weekly_content_queue.py', cwd: CPS_ROOT, args: ['--create-plan'], label: 'Weekly Plan' },
-  'weekly_queue': { path: 'scripts/weekly_content_queue.py', cwd: CPS_ROOT, args: ['--from-plan'], label: 'Weekly Queue' },
   'schedule_test_one': { path: 'scripts/schedule_meta_business_suite.py', cwd: CPS_ROOT, args: ['--weeks', '2', '--test-one'], label: 'Schedule Test' },
   'schedule_page_jennie': { path: 'scripts/schedule_meta_business_suite.py', cwd: CPS_ROOT, args: ['--weeks', '2', '--account', 'page_jennie'], label: 'Schedule Page Jennie' },
   'schedule_page_gemral': { path: 'scripts/schedule_meta_business_suite.py', cwd: CPS_ROOT, args: ['--weeks', '2', '--account', 'page_gemral'], label: 'Schedule Page Gemral' },
@@ -407,6 +405,16 @@ export const RETIRED_SCRIPTS: Record<string, { message: string; replacement: str
     message: 'Luồng B Push 09:00 (daily_pipeline_orchestrator.py --stage push) đã cho nghỉ ngày 2026-12-03 (GEM-3299).',
     replacement: 'Luồng A tự động: notification_schedule → edge notification-scheduler → send-push-notification',
     retiredAt: '2026-12-03',
+  },
+  'weekly_plan': {
+    message: 'Luồng Biweekly Plan (weekly_content_queue.py --create-plan) đã cho nghỉ ngày 2026-05-05 (GEM-3391).',
+    replacement: 'Tạo nội dung on-demand qua AI Tạo Nội Dung / batch_processor.py và duyệt qua Notion Approval → cc_publish_queue',
+    retiredAt: '2026-05-05',
+  },
+  'weekly_queue': {
+    message: 'Luồng Biweekly Queue (weekly_content_queue.py --from-plan) đã cho nghỉ ngày 2026-05-05 (GEM-3391).',
+    replacement: 'Tạo nội dung on-demand qua AI Tạo Nội Dung / batch_processor.py và duyệt qua Notion Approval → cc_publish_queue',
+    retiredAt: '2026-05-05',
   },
 };
 

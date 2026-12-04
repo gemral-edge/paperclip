@@ -42,10 +42,8 @@ const SCRIPTS = [
   { key: "daily_post", name: "Facebook Posts", schedule: "10:00, 17:00, 19:45", defaultAgent: "social-media-manager", status: "active" as const },
   { key: "compose_images", name: "Tạo hình ảnh", schedule: "Theo yêu cầu", defaultAgent: "designer", status: "active" as const },
   { key: "batch_generate", name: "Batch Generate", schedule: "Thứ 2 06:00", defaultAgent: "content-strategist", status: "active" as const },
-  { key: "weekly_plan", name: "Tạo plan tuần", schedule: "CN 20:00", defaultAgent: "ceo", status: "active" as const },
-  { key: "weekly_queue", name: "Queue jobs từ plan", schedule: "CN 21:00", defaultAgent: "ceo", status: "active" as const },
   { key: "schedule_all", name: "Schedule Meta BS (Pages)", schedule: "Theo yêu cầu", defaultAgent: "social-media-manager", status: "active" as const },
-  { key: "schedule_profile", name: "Schedule Profile Jennie", schedule: "Theo yêu cầu", defaultAgent: "social-media-manager", status: "active" as const },
+  { key: "schedule_profile_jennie", name: "Schedule Profile Jennie", schedule: "Theo yêu cầu", defaultAgent: "social-media-manager", status: "active" as const },
 ];
 
 function timeAgo(d?: string): string {
@@ -594,15 +592,27 @@ export function PipelineTab({ onSwitchTab }: { onSwitchTab?: (tab: string) => vo
         </Card>
       )}
 
-      {/* Weekly Workflow */}
+      {/* Content Workflow (V3.4) */}
       <Card className="p-4">
-        <h3 className="text-sm font-semibold mb-3">Weekly Workflow</h3>
+        <h3 className="text-sm font-semibold mb-3">Content Workflow (V3.4)</h3>
         <div className="flex gap-2 flex-wrap">
-          {["weekly_plan", "weekly_queue", "batch_generate"].map(k => {
-            const s = SCRIPTS.find(sc => sc.key === k)!;
-            return <Button key={k} size="sm" variant="outline" disabled={!!runningScript} onClick={() => executeScript(k)}>{runningScript === k ? <Loader2 className="h-3 w-3 animate-spin mr-1" /> : <Play className="h-3 w-3 mr-1" />} {s?.name || k}</Button>;
-          })}
+          <Button size="sm" variant="outline" disabled={!!runningScript} onClick={() => executeScript("batch_generate")}>
+            {runningScript === "batch_generate" ? <Loader2 className="h-3 w-3 animate-spin mr-1" /> : <Play className="h-3 w-3 mr-1" />} Batch Generate
+          </Button>
+          {onSwitchTab && (
+            <>
+              <Button size="sm" variant="outline" onClick={() => onSwitchTab("aigen")}>
+                <ExternalLink className="h-3 w-3 mr-1" /> AI Tạo Nội Dung
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => onSwitchTab("schedule")}>
+                <Calendar className="h-3 w-3 mr-1" /> Lịch Nội Dung
+              </Button>
+            </>
+          )}
         </div>
+        <p className="text-xs text-muted-foreground mt-2">
+          Luồng Biweekly Plan/Queue cũ đã cho nghỉ ngày 05/05/2026 (GEM-3391) — dùng AI Tạo Nội Dung, Batch Generate và Notion Approval.
+        </p>
       </Card>
     </div>
   );
