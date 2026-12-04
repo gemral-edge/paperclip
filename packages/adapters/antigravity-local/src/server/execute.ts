@@ -546,7 +546,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     "You are agent {{agent.id}} ({{agent.name}}). Continue your Paperclip work.",
   );
   const command = asString(config.command, defaultAgyCommand());
-  // Default = DEFAULT_ANTIGRAVITY_MODEL (21/10: 3.8 Flash High). Credits/quota wall on the primary
+  // Default = DEFAULT_ANTIGRAVITY_MODEL (04/12: Gemini 4 Hydrogen High — GEM-3380). Credits/quota wall on the primary
   // model → the SAME run re-runs on the next model in the chain (GEM-1241); every run
   // starts on the primary again, so a recovered Gemini is picked back up automatically.
   const model = asString(config.model, DEFAULT_ANTIGRAVITY_MODEL).trim();

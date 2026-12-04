@@ -1,11 +1,12 @@
 export const type = "antigravity_local";
-export const label = "Antigravity CLI (Gemini 3.8 Flash)";
+export const label = "Antigravity CLI (Gemini 4 Hydrogen)";
 // Verified 15/06/2026: truyền thẳng chuỗi `--model "Gemini 3.1 Pro (High)"` (nguyên văn,
 // có ngoặc trong tên). KHÔNG dùng `agy models` (lệnh hay kẹt mở UI). User có thể nhập
 // chuỗi model khác trong config (freeform) — adapter không hardcode danh sách để tránh
 // đoán sai tên model Antigravity expose.
 // 2026-10-21: "Gemini 3.1 Pro (High)" bị agy gỡ (invalid model selection) → 3.8 Flash (High). GEM-1583.
-export const DEFAULT_ANTIGRAVITY_MODEL = "Gemini 3.8 Flash (High)";
+// 2026-12-04: "Gemini 3.8 Flash (High)" bị agy 1.5.23 gỡ → Gemini 4 Hydrogen (High). GEM-3380.
+export const DEFAULT_ANTIGRAVITY_MODEL = "Gemini 4 Hydrogen (High)";
 
 // 22/10/2026 chị Jennie: CẤM fallback model — hết quota/model lỗi thì để lỗi nguyên (GEM-1241 đã gỡ).
 // Hằng này PHẢI luôn rỗng; không code nào còn đọc nó. Máy gác paperclip_model_list_audit.py đỏ nếu ≠ rỗng.
@@ -49,9 +50,8 @@ export const ORCHESTRATOR_EXECUTOR_MODEL = "Gemini 4 Hydrogen (XHigh)";
 export const ORCHESTRATOR_PLANNER_LEVELS: Record<string, readonly string[]> = {
   Neon: ["XHigh", "High", "Medium", "Low"],
   Carbon: ["High", "Medium", "Low"],
-  Argon: ["High", "Medium", "Low"],
 };
-const ORCHESTRATOR_VIRTUAL_RE = /^Orchestrator \((Neon|Carbon|Argon) · (XHigh|High|Medium|Low)\)$/;
+const ORCHESTRATOR_VIRTUAL_RE = /^Orchestrator \((Neon|Carbon) · (XHigh|High|Medium|Low)\)$/;
 
 export function orchestratorVirtualModelIds(): string[] {
   return Object.entries(ORCHESTRATOR_PLANNER_LEVELS).flatMap(([base, levels]) =>
@@ -95,40 +95,29 @@ export function resolveAntigravityModel(
   return { model, settings: null };
 }
 
+// 2026-12-04 (GEM-3380): synced to agy 1.5.23 (14 live + 7 virtual Neon/Carbon = 21). Removed 3.8 Flash x3, 4 Argon x3, Orchestrator (Argon · *) x3, Claude 4.6 x2, GPT-OSS 120B; kept plain Orchestrator (Argon).
 export const models = [
-  { id: "Gemini 3.8 Flash (High)", label: "Gemini 3.8 Flash (High) — Fast" },
-  { id: "Gemini 3.8 Flash (Medium)", label: "Gemini 3.8 Flash (Medium) — Fast" },
-  { id: "Gemini 3.8 Flash (Low)", label: "Gemini 3.8 Flash (Low) — Fast" },
-  { id: "Gemini 4 Neon (High)", label: "Gemini 4 Neon (High)" },
+  { id: "Gemini 4 Hydrogen (High)", label: "Gemini 4 Hydrogen (High) — Fast" },
+  { id: "Gemini 4 Hydrogen (XHigh)", label: "Gemini 4 Hydrogen (XHigh)" },
+  { id: "Gemini 4 Hydrogen (Medium)", label: "Gemini 4 Hydrogen (Medium) — Fast" },
+  { id: "Gemini 4 Hydrogen (Low)", label: "Gemini 4 Hydrogen (Low) — Fast" },
   { id: "Gemini 4 Neon (XHigh)", label: "Gemini 4 Neon (XHigh)" },
+  { id: "Gemini 4 Neon (High)", label: "Gemini 4 Neon (High)" },
   { id: "Gemini 4 Neon (Medium)", label: "Gemini 4 Neon (Medium)" },
   { id: "Gemini 4 Neon (Low)", label: "Gemini 4 Neon (Low)" },
+  { id: "Gemini 4 Carbon (High)", label: "Gemini 4 Carbon (High)" },
+  { id: "Gemini 4 Carbon (Medium)", label: "Gemini 4 Carbon (Medium)" },
+  { id: "Gemini 4 Carbon (Low)", label: "Gemini 4 Carbon (Low)" },
   { id: "Orchestrator (Neon)", label: "Orchestrator (Neon)" },
   { id: "Orchestrator (Neon · XHigh)", label: "Orchestrator — planner Gemini 4 Neon (XHigh)" },
   { id: "Orchestrator (Neon · High)", label: "Orchestrator — planner Gemini 4 Neon (High)" },
   { id: "Orchestrator (Neon · Medium)", label: "Orchestrator — planner Gemini 4 Neon (Medium)" },
   { id: "Orchestrator (Neon · Low)", label: "Orchestrator — planner Gemini 4 Neon (Low)" },
+  { id: "Orchestrator (Carbon)", label: "Orchestrator (Carbon)" },
   { id: "Orchestrator (Carbon · High)", label: "Orchestrator — planner Gemini 4 Carbon (High)" },
   { id: "Orchestrator (Carbon · Medium)", label: "Orchestrator — planner Gemini 4 Carbon (Medium)" },
   { id: "Orchestrator (Carbon · Low)", label: "Orchestrator — planner Gemini 4 Carbon (Low)" },
-  { id: "Orchestrator (Argon · High)", label: "Orchestrator — planner Gemini 4 Argon (High)" },
-  { id: "Orchestrator (Argon · Medium)", label: "Orchestrator — planner Gemini 4 Argon (Medium)" },
-  { id: "Orchestrator (Argon · Low)", label: "Orchestrator — planner Gemini 4 Argon (Low)" },
-  { id: "Gemini 4 Argon (High)", label: "Gemini 4 Argon (High)" },
-  { id: "Gemini 4 Argon (Medium)", label: "Gemini 4 Argon (Medium)" },
-  { id: "Gemini 4 Argon (Low)", label: "Gemini 4 Argon (Low)" },
-  { id: "Gemini 4 Hydrogen (XHigh)", label: "Gemini 4 Hydrogen (XHigh)" },
-  { id: "Gemini 4 Hydrogen (High)", label: "Gemini 4 Hydrogen (High)" },
-  { id: "Gemini 4 Hydrogen (Medium)", label: "Gemini 4 Hydrogen (Medium)" },
-  { id: "Gemini 4 Hydrogen (Low)", label: "Gemini 4 Hydrogen (Low)" },
-  { id: "Gemini 4 Carbon (High)", label: "Gemini 4 Carbon (High)" },
-  { id: "Gemini 4 Carbon (Medium)", label: "Gemini 4 Carbon (Medium)" },
-  { id: "Gemini 4 Carbon (Low)", label: "Gemini 4 Carbon (Low)" },
-  { id: "Orchestrator (Carbon)", label: "Orchestrator (Carbon)" },
   { id: "Orchestrator (Argon)", label: "Orchestrator (Argon)" },
-  { id: "Claude Sonnet 4.6 (Thinking)", label: "Claude Sonnet 4.6 (Thinking)" },
-  { id: "Claude Opus 4.6 (Thinking)", label: "Claude Opus 4.6 (Thinking)" },
-  { id: "GPT-OSS 120B (Medium)", label: "GPT-OSS 120B (Medium)" },
 ];
 
 export const agentConfigurationDoc = `# antigravity_local agent configuration
@@ -137,7 +126,7 @@ Adapter: antigravity_local
 
 Use when:
 - You want Paperclip to run the Antigravity CLI (\`agy\`) locally on the host machine
-- You want the Antigravity engine (Gemini 3.8 Flash by default) via Google AI Ultra (OAuth shared with Gemini CLI)
+- You want the Antigravity engine (Gemini 4 Hydrogen by default) via Google AI Ultra (OAuth shared with Gemini CLI)
 - You want chat sessions resumed across heartbeats via --conversation
 - You want Paperclip skills injected locally without polluting the global environment
 
@@ -150,7 +139,7 @@ Core fields:
 - cwd (string, optional): default absolute working directory fallback for the agent process (created if missing when possible)
 - instructionsFilePath (string, optional): absolute path to a markdown instructions file (AGENTS.md) — its folder is granted via --add-dir so the agent reads its own persona/sop/knowledge
 - promptTemplate (string, optional): run prompt template
-- model (string, optional): Antigravity model id. Defaults to "Gemini 3.8 Flash (High)".
+- model (string, optional): Antigravity model id. Defaults to "Gemini 4 Hydrogen (High)".
 - command (string, optional): defaults to "agy"
 - extraArgs (string[], optional): additional CLI args (gemini/claude-only flags are filtered out)
 - env (object, optional): KEY=VALUE environment variables
