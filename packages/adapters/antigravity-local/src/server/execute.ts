@@ -50,6 +50,7 @@ import {
   countAntigravityMutationCalls,
   isAntigravityUnfinishedPromise,
   isAntigravityWaitPromise,
+  detectAntigravityUnfinishedBackgroundTurn,
   getAntigravityLastStepsProgress,
   isAntigravityNoProseUnfinishedSteps,
   detectAntigravityModelNotAvailable,
@@ -1368,27 +1369,41 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       errorMessage =
         `agy kết thúc lượt bằng câu hứa làm tiếp nhưng không ghi file / gọi MCP nào — ` +
         `việc chưa được làm (turnMarker ${turnMarker}).`;
-    } else if (requireToolAction && isAntigravityWaitPromise(detected.reply || summary)) {
-      // GEM-2381: đã sửa file nhưng kết thúc lượt bằng "đang chạy… em sẽ xử lý khi lệnh hoàn tất"
-      // (run d0a25d20 Kiểm Định UX 17/11 — mất báo cáo S3, vẫn ghi succeeded). agy -p không gọi lại
-      // model khi lệnh nền xong → phần sau không chạy. Cùng mã unfinished_turn → quota-retry chạy lại ngắn.
-      errorCode = "antigravity_unfinished_turn";
-      errorMessage =
-        `agy kết thúc lượt bằng câu tiến độ "đang chạy… sẽ xử lý khi lệnh hoàn tất" — lệnh nền chưa trả, ` +
-        `phần việc sau (build/đối chiếu/báo cáo) chưa làm (turnMarker ${turnMarker}).`;
-    } else if (
-      requireToolAction &&
-      detected.found &&
-      isAntigravityNoProseUnfinishedSteps({ proseReply, entries: detected.entries })
-    ) {
-      // GEM-3304 (04/12/2026): lượt agy dừng giữa kế hoạch mà không có lời kết (prose) và
-      // update_steps cuối còn bước in_progress/pending (a8aa8cef GEM-3278, 0cb0940b GEM-2956).
-      // Fail thành antigravity_unfinished_turn để quota-retry chạy lại ngắn, không để vé in_progress bỏ dở.
-      const sp = getAntigravityLastStepsProgress(detected.entries);
-      errorCode = "antigravity_unfinished_turn";
-      errorMessage =
-        `agy dừng giữa kế hoạch mà không có lời kết (update_steps cuối còn ${sp.inProgress} bước đang làm, ` +
-        `${sp.pending} bước chưa làm / ${sp.total} bước) — việc chưa hoàn tất (turnMarker ${turnMarker}).`;
+    } else {
+      const unfinishedBg =
+        requireToolAction && detected.found
+          ? detectAntigravityUnfinishedBackgroundTurn({
+              proseReply,
+              entries: detected.entries,
+              backgroundState: detected.backgroundState,
+            })
+          : null;
+      if (unfinishedBg?.unfinished) {
+        // GEM-3367 (mở rộng GEM-3304): bắt lượt có lời văn cuối nhưng trong brain vẫn còn tác vụ
+        // nền chưa xong hoặc đặt hẹn chờ lệnh nền/khóa ngoài trong lượt rồi thoát. Fail thành
+        // antigravity_unfinished_turn để quota-retry chạy lại cùng agent, cùng model, có trần 2 lần.
+        errorCode = "antigravity_unfinished_turn";
+        errorMessage = `${unfinishedBg.reason ?? "agy kết thúc lượt khi lệnh nền chưa xong"} (turnMarker ${turnMarker}).`;
+      } else if (requireToolAction && isAntigravityWaitPromise(detected.reply || summary)) {
+        // Fallback khi không khớp brain transcript nhưng stdout có câu tiến độ chờ lệnh nền (GEM-2381).
+        errorCode = "antigravity_unfinished_turn";
+        errorMessage =
+          `agy kết thúc lượt bằng câu tiến độ "đang chạy… sẽ xử lý khi lệnh hoàn tất" — lệnh nền chưa trả, ` +
+          `phần việc sau (build/đối chiếu/báo cáo) chưa làm (turnMarker ${turnMarker}).`;
+      } else if (
+        requireToolAction &&
+        detected.found &&
+        isAntigravityNoProseUnfinishedSteps({ proseReply, entries: detected.entries })
+      ) {
+        // GEM-3304 (04/12/2026): lượt agy dừng giữa kế hoạch mà không có lời kết (prose) và
+        // update_steps cuối còn bước in_progress/pending (a8aa8cef GEM-3278, 0cb0940b GEM-2956).
+        // Fail thành antigravity_unfinished_turn để quota-retry chạy lại ngắn, không để vé in_progress bỏ dở.
+        const sp = getAntigravityLastStepsProgress(detected.entries);
+        errorCode = "antigravity_unfinished_turn";
+        errorMessage =
+          `agy dừng giữa kế hoạch mà không có lời kết (update_steps cuối còn ${sp.inProgress} bước đang làm, ` +
+          `${sp.pending} bước chưa làm / ${sp.total} bước) — việc chưa hoàn tất (turnMarker ${turnMarker}).`;
+      }
     }
 
     // Persist the REAL brain id (agy's auto-created or resumed id) so the next

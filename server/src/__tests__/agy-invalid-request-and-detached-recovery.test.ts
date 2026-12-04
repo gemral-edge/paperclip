@@ -185,6 +185,47 @@ describe("decideDetachedAntigravityReap (GEM-2887)", () => {
       }),
     ).toEqual({ action: "reap_succeeded", reply: "Hoàn tất kiểm tra rồi ạ." });
   });
+
+  it("GEM-3367: có unfinishedBackgroundTasksCount > 0 hoặc unfinishedBackgroundReason -> reap_unfinished (trừ clean exit)", () => {
+    const nowMs = T0 + DETACHED_AGY_IDLE_AFTER_ANSWER_MS;
+    const resTask = decideDetachedAntigravityReap({
+      adapterType: "antigravity_local",
+      detachedAtMs: T0,
+      nowMs,
+      transcriptFound: true,
+      lastEntryKind: "assistant",
+      lastActivityMs: T0,
+      reply: "Lệnh `preview_public` (`task-386`) vẫn đang chạy tích cực.",
+      unfinishedBackgroundTasksCount: 1,
+      unfinishedBackgroundReason: "agy kết thúc lượt khi trong brain vẫn còn 1 tác vụ nền chưa xong (task-386)",
+    });
+    expect(resTask.action).toBe("reap_unfinished");
+
+    const resClean = decideDetachedAntigravityReap({
+      adapterType: "antigravity_local",
+      detachedAtMs: T0,
+      nowMs,
+      transcriptFound: true,
+      lastEntryKind: "assistant",
+      lastActivityMs: T0,
+      reply: "Không có task nào cần làm. Em xin phép thoát sạch ạ.",
+      unfinishedBackgroundTasksCount: 1,
+    });
+    expect(resClean.action).toBe("reap_succeeded");
+
+    const res3dc = decideDetachedAntigravityReap({
+      adapterType: "antigravity_local",
+      detachedAtMs: T0,
+      nowMs,
+      transcriptFound: true,
+      lastEntryKind: "assistant",
+      lastActivityMs: T0,
+      reply: "Em đã hoàn thành và đóng vé `GEM-3163` (`status=done`, commit `7453d685c5`) ạ.",
+      unfinishedBackgroundTasksCount: 1,
+      unfinishedBackgroundReason: null,
+    });
+    expect(res3dc.action).toBe("reap_succeeded");
+  });
 });
 
 describe("isTransientDbInfraError & source wiring (GEM-2887)", () => {
@@ -205,6 +246,8 @@ describe("isTransientDbInfraError & source wiring (GEM-2887)", () => {
     expect(execSrc).toMatch(/errorCode = "antigravity_invalid_request";[\s\S]{0,250}clearSession = true;/);
     expect(hbSrc).toMatch(/decideDetachedAntigravityReap\(/);
     expect(hbSrc).toMatch(/unfinishedStepsCount:\s*inspected\.unfinishedStepsCount/);
+    expect(hbSrc).toMatch(/unfinishedBackgroundTasksCount:\s*inspected\.unfinishedBackgroundTasksCount/);
+    expect(hbSrc).toMatch(/unfinishedBackgroundReason:\s*inspected\.unfinishedBackgroundReason/);
     expect(hbSrc).toMatch(/killProcessTree\(run\.processPid/);
     expect(hbSrc).toMatch(/isTransientDbInfraError\(message\)/);
   });

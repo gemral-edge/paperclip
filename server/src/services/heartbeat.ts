@@ -48,6 +48,8 @@ import { getServerAdapter, killProcessTree, runningProcesses, terminateProcessTr
 import {
   ANTIGRAVITY_IDLE_AFTER_ANSWER_DEFAULT_SEC,
   inspectAntigravityRunState,
+  isAntigravityCleanExitProse,
+  isAntigravityCompletedReportProse,
   isAntigravityWaitPromise,
 } from "@paperclipai/adapter-antigravity-local/server";
 import type { AdapterExecutionResult, AdapterInvocationMeta, AdapterSessionCodec, UsageSummary } from "../adapters/index.js";
@@ -124,6 +126,8 @@ export function decideDetachedAntigravityReap(input: {
   lastActivityMs: number | null;
   reply: string;
   unfinishedStepsCount?: number;
+  unfinishedBackgroundTasksCount?: number;
+  unfinishedBackgroundReason?: string | null;
 }): DetachedAntigravityReapDecision {
   if (input.adapterType !== "antigravity_local") return { action: "keep" };
   if (input.detachedAtMs == null || !Number.isFinite(input.detachedAtMs)) return { action: "keep" };
@@ -134,6 +138,21 @@ export function decideDetachedAntigravityReap(input: {
     const refMs = input.lastActivityMs ?? input.detachedAtMs;
     if (input.nowMs - refMs >= DETACHED_AGY_IDLE_AFTER_ANSWER_MS) {
       const reply = input.reply.trim();
+      if (input.unfinishedBackgroundReason) {
+        return { action: "reap_unfinished", reply, reason: input.unfinishedBackgroundReason };
+      }
+      if (
+        input.unfinishedBackgroundReason === undefined &&
+        (input.unfinishedBackgroundTasksCount ?? 0) > 0 &&
+        !isAntigravityCleanExitProse(reply) &&
+        !isAntigravityCompletedReportProse(reply)
+      ) {
+        return {
+          action: "reap_unfinished",
+          reply,
+          reason: `Detached antigravity run still has ${input.unfinishedBackgroundTasksCount} unfinished background task(s) after >=30m idle`,
+        };
+      }
       if (isAntigravityWaitPromise(reply)) {
         return { action: "reap_unfinished", reply };
       }
@@ -2867,6 +2886,8 @@ export function heartbeatService(db: Db) {
               lastActivityMs: inspected.lastActivityMs,
               reply: inspected.reply,
               unfinishedStepsCount: inspected.unfinishedStepsCount,
+              unfinishedBackgroundTasksCount: inspected.unfinishedBackgroundTasksCount,
+              unfinishedBackgroundReason: inspected.unfinishedBackgroundReason,
             });
             if (decision.action !== "keep") {
               killProcessTree(run.processPid, "SIGTERM");

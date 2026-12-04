@@ -162,16 +162,73 @@ export interface AntigravityNormEntry {
   isError?: boolean;
 }
 
+export interface AntigravityBackgroundTaskInfo {
+  taskId: string;
+  kind: "command" | "timer";
+  isDaemon: boolean;
+  status: "running" | "done";
+  description: string;
+}
+
+export interface AntigravityTurnBackgroundState {
+  unfinishedCommandTasks: AntigravityBackgroundTaskInfo[];
+  unfinishedTimerTasks: AntigravityBackgroundTaskInfo[];
+  lastToolObservedRunning: boolean;
+  lastToolRunningSignal: string | null;
+  finalResponseToolCalls: number;
+}
+
+export function emptyAntigravityTurnBackgroundState(): AntigravityTurnBackgroundState {
+  return {
+    unfinishedCommandTasks: [],
+    unfinishedTimerTasks: [],
+    lastToolObservedRunning: false,
+    lastToolRunningSignal: null,
+    finalResponseToolCalls: 0,
+  };
+}
+
+const BG_TASK_START_RE = /Tool is running as a background task with task id:\s*([0-9a-f-]+\/task-\d+|task-\d+)/i;
+const BG_TIMER_DESC_RE = /Task Description:\s*(?:Timer|Cron):/i;
+const BG_TASK_DESC_LINE_RE = /Task Description:\s*([^\r\n]+)/i;
+const BG_MANAGE_STATUS_RE = /Task:\s*([0-9a-f-]+\/task-\d+|task-\d+)\s*\r?\nStatus:\s*(\w+)/gi;
+const BG_MANAGE_KILL_RE = /(?:Task\s+"([0-9a-f-]+\/task-\d+|task-\d+)"\s+cancell?ed|cannot kill task\s+"([0-9a-f-]+\/task-\d+|task-\d+)":\s*task is not running)/gi;
+const BG_SYS_SENDER_RE = /sender=([0-9a-f-]+\/task-\d+|task-\d+)/i;
+const BG_SYS_STILL_RUNNING_RE = /Background command is still running after/i;
+const BG_SYS_TERMINAL_RE = /(?:finished with result:|was cancell?ed with result:)/i;
+const BG_SYS_TASKID_TERM_RE = /Task id\s+["']?([0-9a-f-]+\/task-\d+|task-\d+)["']?\s+(?:finished with result:|was cancell?ed with result:)/gi;
+
+function detectLastToolRunningSignal(toolOutputs: string[]): string | null {
+  if (toolOutputs.length === 0) return null;
+  const joined = toolOutputs.join("\n");
+  if (/Task:\s*[0-9a-f-]+\/task-\d+\s*\r?\nStatus:\s*RUNNING\b/i.test(joined)) {
+    return "manage_task_running";
+  }
+  if (/"status"\s*:\s*"running"/i.test(joined) && /(?:push_detached|"hashes"\s*:|"pid"\s*:)/i.test(joined)) {
+    return "push_detached_running";
+  }
+  if (/(?:Unable to create '[^']*index\.lock'|index\.lock[^\n]{0,80}(?:exists|File exists|sống|đang))/i.test(joined)) {
+    return "git_index_lock";
+  }
+  if (/heavy-git-lock/i.test(joined) && /(?:wait|queue|hàng đợi|running|đang)/i.test(joined)) {
+    return "heavy_git_lock";
+  }
+  if (/một lần auto-rescue khác đang chạy|another auto-rescue[^\n]{0,40}running/i.test(joined)) {
+    return "auto_rescue_running";
+  }
+  return null;
+}
+
 const TRUNC_CONTENT = 4000;
 const TRUNC_THINK = 6000;
 function truncate(s: string, n: number): string {
   return s.length > n ? `${s.slice(0, n)}\n…[+${s.length - n} ký tự bị cắt]` : s;
 }
 
-function parseAntigravityRunEntries(
+export function parseAntigravityRunEntries(
   raw: string,
   turnMarker: string,
-): { entries: AntigravityNormEntry[]; reply: string; found: boolean } {
+): { entries: AntigravityNormEntry[]; reply: string; found: boolean; backgroundState: AntigravityTurnBackgroundState } {
   const objs: Array<Record<string, unknown>> = [];
   for (const rawLine of raw.split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -185,10 +242,16 @@ function parseAntigravityRunEntries(
       startIdx = i;
     }
   }
-  if (startIdx < 0) return { entries: [], reply: "", found: false };
+  if (startIdx < 0) return { entries: [], reply: "", found: false, backgroundState: emptyAntigravityTurnBackgroundState() };
 
   const entries: AntigravityNormEntry[] = [];
   const replies: string[] = [];
+  const tasksMap = new Map<string, AntigravityBackgroundTaskInfo>();
+  let pendingToolOutputs: string[] = [];
+  let lastToolsBeforeFinalReply: string[] = [];
+  let pendingDaemonFlags: boolean[] = [];
+  let finalResponseToolCalls = 0;
+
   const userText = asString(objs[startIdx].content, "").trim();
   if (userText) entries.push({ agyKind: "user", text: truncate(userText, TRUNC_CONTENT) });
 
@@ -201,26 +264,124 @@ function parseAntigravityRunEntries(
       const thinking = asString(d.thinking, "").trim();
       if (thinking) entries.push({ agyKind: "thinking", text: truncate(thinking, TRUNC_THINK) });
       const tcs = Array.isArray(d.tool_calls) ? d.tool_calls : [];
+      finalResponseToolCalls = tcs.length;
+      if (tcs.length > 0) {
+        pendingToolOutputs = [];
+        pendingDaemonFlags = [];
+      }
       for (const tcRaw of tcs) {
         const tc = parseObject(tcRaw);
-        entries.push({ agyKind: "tool_call", name: asString(tc.name, "tool"), input: tc.args ?? tc.input ?? {} });
+        const tcName = asString(tc.name, "tool");
+        const tcInput = tc.args ?? tc.input ?? {};
+        entries.push({ agyKind: "tool_call", name: tcName, input: tcInput });
+        const tcArgs = parseObject(tcInput);
+        const rawDaemon = tcArgs.IsDaemon;
+        const isDaemon =
+          tcName.trim().toLowerCase() === "run_command" &&
+          (rawDaemon === true || (typeof rawDaemon === "string" && rawDaemon.replace(/^"|"$/g, "").toLowerCase() === "true"));
+        pendingDaemonFlags.push(isDaemon);
       }
       const content = asString(d.content, "").trim();
       if (content) {
         entries.push({ agyKind: "assistant", text: content });
         replies.push(content);
+        lastToolsBeforeFinalReply = [...pendingToolOutputs];
       }
-    } else if (source === "MODEL" && (type === "VIEW_FILE" || type === "RUN_COMMAND" || type === "CODE_ACTION")) {
-      entries.push({
-        agyKind: "tool_result",
-        name: type.toLowerCase(),
-        content: truncate(asString(d.content, "").trim(), TRUNC_CONTENT),
-        isError: asString(d.status, "").toLowerCase() === "error",
-      });
+    } else if (source === "MODEL" && (type === "VIEW_FILE" || type === "RUN_COMMAND" || type === "CODE_ACTION" || type === "GENERIC")) {
+      const rawContent = asString(d.content, "");
+      const trimmedContent = rawContent.trim();
+      if (type !== "GENERIC") {
+        entries.push({
+          agyKind: "tool_result",
+          name: type.toLowerCase(),
+          content: truncate(trimmedContent, TRUNC_CONTENT),
+          isError: asString(d.status, "").toLowerCase() === "error",
+        });
+      }
+      pendingToolOutputs.push(rawContent.slice(0, 1200));
+      const isDaemon = pendingDaemonFlags.length > 0 ? (pendingDaemonFlags.shift() ?? false) : false;
+
+      if (rawContent.includes("background task with task id:")) {
+        const mStart = BG_TASK_START_RE.exec(rawContent);
+        if (mStart?.[1]) {
+          const tid = mStart[1];
+          const isTimer = BG_TIMER_DESC_RE.test(rawContent);
+          const mDesc = BG_TASK_DESC_LINE_RE.exec(rawContent);
+          tasksMap.set(tid, {
+            taskId: tid,
+            kind: isTimer ? "timer" : "command",
+            isDaemon,
+            status: "running",
+            description: mDesc?.[1]?.trim().slice(0, 140) ?? "",
+          });
+        }
+      }
+      if (rawContent.includes("Task:") && rawContent.includes("Status:")) {
+        BG_MANAGE_STATUS_RE.lastIndex = 0;
+        let mSt: RegExpExecArray | null;
+        while ((mSt = BG_MANAGE_STATUS_RE.exec(rawContent)) !== null) {
+          const tid = mSt[1];
+          const st = mSt[2].toUpperCase();
+          const existing = tasksMap.get(tid);
+          if (existing) {
+            existing.status = st === "RUNNING" ? "running" : "done";
+          }
+        }
+      }
+      if (/task/i.test(rawContent)) {
+        BG_MANAGE_KILL_RE.lastIndex = 0;
+        let mKill: RegExpExecArray | null;
+        while ((mKill = BG_MANAGE_KILL_RE.exec(rawContent)) !== null) {
+          const tid = mKill[1] ?? mKill[2];
+          const existing = tid ? tasksMap.get(tid) : undefined;
+          if (existing) existing.status = "done";
+        }
+      }
+      if (/No background tasks are currently running/i.test(rawContent)) {
+        for (const t of tasksMap.values()) t.status = "done";
+      }
+    } else if (type === "SYSTEM_MESSAGE") {
+      const rawContent = asString(d.content, "");
+      if (/All your subagents and background tasks have been stopped/i.test(rawContent)) {
+        for (const t of tasksMap.values()) t.status = "done";
+      }
+      const mSender = BG_SYS_SENDER_RE.exec(rawContent);
+      if (mSender?.[1]) {
+        const existing = tasksMap.get(mSender[1]);
+        if (existing) {
+          if (BG_SYS_STILL_RUNNING_RE.test(rawContent)) {
+            existing.status = "running";
+          } else if (BG_SYS_TERMINAL_RE.test(rawContent) || existing.kind === "timer") {
+            existing.status = "done";
+          }
+        }
+      }
+      BG_SYS_TASKID_TERM_RE.lastIndex = 0;
+      let mTerm: RegExpExecArray | null;
+      while ((mTerm = BG_SYS_TASKID_TERM_RE.exec(rawContent)) !== null) {
+        const existing = tasksMap.get(mTerm[1]);
+        if (existing) existing.status = "done";
+      }
     }
-    // EPHEMERAL_MESSAGE / SYSTEM_MESSAGE / CONVERSATION_HISTORY → skip (noise)
+    // EPHEMERAL_MESSAGE / CONVERSATION_HISTORY → skip (noise)
   }
-  return { entries, reply: replies.join("\n\n").trim(), found: true };
+
+  const allTasks = [...tasksMap.values()];
+  const unfinishedCommandTasks = allTasks.filter((t) => t.kind === "command" && !t.isDaemon && t.status === "running");
+  const unfinishedTimerTasks = allTasks.filter((t) => t.kind === "timer" && t.status === "running");
+  const lastToolRunningSignal = detectLastToolRunningSignal(lastToolsBeforeFinalReply);
+  return {
+    entries,
+    reply: replies.join("\n\n").trim(),
+    found: true,
+    backgroundState: {
+      unfinishedCommandTasks,
+      unfinishedTimerTasks,
+      lastToolObservedRunning: lastToolRunningSignal !== null,
+      lastToolRunningSignal,
+      finalResponseToolCalls,
+    },
+  };
 }
 
 // GEM-1307 — agy tools that only READ (no side effect). A heartbeat run whose every
@@ -305,18 +466,125 @@ export function isAntigravityUnfinishedPromise(reply: string | null | undefined)
 // (0 tool ghi): ở đây agent ĐÃ sửa file, vẫn mất sản phẩm (17/11 run d0a25d20 Kiểm Định UX — mất báo
 // cáo S3; 16/11 run 268a25e0). Backtest 422 lượt agy / 7 ngày: bắt đúng 2 lượt đó, 0 bắt oan.
 export const ANTIGRAVITY_WAIT_PROMISE_PATTERNS: ReadonlyArray<RegExp> = [
-  // Đoạn cuối MỞ ĐẦU bằng "Đang chạy/kiểm/chờ…" = câu báo tiến độ, không phải báo cáo kết quả.
-  /^(?:dạ\s*,?\s*)?(?:em\s+)?đang\s+(?:chạy|kiểm|đợi|chờ|build|đẩy|thực\s+thi|xử\s+lý|tiến\s+hành)/i,
+  // Đoạn cuối MỞ ĐẦU bằng "(Hiện tại) Đang chạy/kiểm/chờ…" = câu báo tiến độ, không phải báo cáo kết quả.
+  /^(?:dạ\s*,?\s*)?(?:hiện(?:\s+tại)?\s+)?(?:em\s+|tôi\s+)?đang\s+(?:chạy|kiểm|đợi|chờ|build|đẩy|thực\s+thi|xử\s+lý|tiến\s+hành)/i,
   // "… khi/ngay khi/sau khi lệnh|tác vụ|kiểm tra… hoàn tất/xong" — hẹn làm tiếp sau khi lệnh nền trả.
   /(?:khi|ngay\s+khi|sau\s+khi)\s+(?:các\s+|bộ\s+|lệnh\s+)?(?:lệnh|tác\s+vụ|tiến\s+trình|kiểm\s+tra|build|kiểm\s+thử)[^.;\n]{0,60}?(?:hoàn\s+tất|xong|kết\s+thúc|trả\s+kết\s+quả)/i,
   /\b(?:once|when|after)\s+(?:the\s+)?(?:command|task|build|checks?|tests?|run)\s+(?:has\s+)?(?:finish|complete|return)/i,
   /^(?:now\s+)?(?:running|waiting\s+for)\b/i,
+  // GEM-3367 (9509432a / ccd26c5d): "Chờ kết thúc rồi sẽ tiếp tục..." / "chờ task hoàn tất trước khi chốt kết quả"
+  /(?:^|[.!?\n]\s*)(?:(?:em|tôi)\s+)?(?:tiếp\s+tục\s+|đang\s+)?chờ\s+(?:kết\s+thúc|hoàn\s+tất|xong|(?:lệnh|task|tác\s+vụ|tiến\s+trình)[^.\n]{0,45}?(?:kết\s+thúc|hoàn\s+tất|xong))\s*(?:rồi\s+(?:sẽ\s+)?(?:tiếp\s+tục|chạy|làm|kiểm\s+tra|chốt|đóng)|trước\s+khi\s+(?:chốt|chạy|đóng|tiếp\s+tục|ghi))/i,
 ];
+
+export const ANTIGRAVITY_IN_TURN_TIMER_WAIT_PATTERNS: ReadonlyArray<RegExp> = [
+  // GEM-3367 (7fae90cd, 4830bf67, ba286ab6, 6c3153d1, c84c9a81, 0ae33842, 027d2729, 4645bbe0):
+  // Model quên phát tool `schedule` hoặc `run_command` mà viết câu đặt hẹn N giây/phút để kiểm tra lại trong lượt.
+  /(?:đặt\s+(?:hẹn(?:\s+giờ)?|timer)|đợi|chờ)\s+\d+\s*(?:giây|phút|s\b|sec\b|seconds?|m\b|min\b)[^.\n]{0,90}?(?:để\s+(?:chờ|kiểm\s+tra|thử\s+lại|xác\s+nhận)|rồi\s+(?:kiểm\s+tra|thử\s+lại|tiếp\s+tục)|trước\s+khi)/i,
+  /\b(?:waiting\s+for\s+(?:it|the\s+(?:command|task|push|build|job))\s+to\s+(?:finish|complete)|set(?:ting)?\s+a\s+\d+\s*(?:s|sec|seconds?)\s+timer\s+to\s+(?:recheck|check|retry))\b/i,
+  /(?:^|[.!?\n]\s*)(?:(?:em|tôi)\s+)?(?:tiếp\s+tục\s+|đang\s+)?chờ\s+(?:kết\s+thúc|hoàn\s+tất|xong|(?:lệnh|task|tác\s+vụ|tiến\s+trình)[^.\n]{0,45}?(?:kết\s+thúc|hoàn\s+tất|xong))\s*(?:rồi\s+(?:sẽ\s+)?(?:tiếp\s+tục|chạy|làm|kiểm\s+tra|chốt|đóng)|trước\s+khi\s+(?:chốt|chạy|đóng|tiếp\s+tục|ghi))/i,
+];
+
+export const ANTIGRAVITY_CROSS_RUN_HANDOFF_RE =
+  /(?:scheduledWakeAt|--scheduled-wake-at|chuyển\s+`?backlog`?|Wake\s*2|lượt\s+(?:sau|kế\s+tiếp)\s+sẽ|ca\s+(?:S\d\s+)?kế\s+tiếp|lịch\s+deploy\s+tự\s+động|thoát\s+sạch|kết\s+thúc\s+(?:lượt|phiên)\s+(?:làm\s+việc|chạy)?\s*(?:sạch|tại\s+đây)?)/i;
+
+export function isAntigravityInTurnBackgroundWait(reply: string | null | undefined): boolean {
+  const tail = closingParagraph(reply);
+  if (!tail) return false;
+  if (ANTIGRAVITY_CROSS_RUN_HANDOFF_RE.test(tail) || isAntigravityCleanExitProse(tail)) return false;
+  return ANTIGRAVITY_IN_TURN_TIMER_WAIT_PATTERNS.some((p) => p.test(tail));
+}
 
 export function isAntigravityWaitPromise(reply: string | null | undefined): boolean {
   const tail = closingParagraph(reply);
   if (!tail) return false;
+  if (ANTIGRAVITY_CROSS_RUN_HANDOFF_RE.test(tail) || isAntigravityCleanExitProse(tail)) return false;
   return ANTIGRAVITY_WAIT_PROMISE_PATTERNS.some((p) => p.test(tail));
+}
+
+const ANTIGRAVITY_COMPLETED_REPORT_RE =
+  /(?:đã\s+hoàn\s+(?:tất|thành)(?:\s+toàn\s+bộ|\s+và\s+đóng\s+vé|\s+phiên|\s+lượt)?|đã\s+đóng\s+vé|status\s*=\s*done|done_verified|kết\s+thúc\s+(?:lượt|phiên)\s+(?:làm\s+việc|chạy)?\s*sạch)/i;
+
+export function isAntigravityCompletedReportProse(reply: string | null | undefined): boolean {
+  const text = (reply ?? "").trim();
+  if (!text) return false;
+  return ANTIGRAVITY_COMPLETED_REPORT_RE.test(text);
+}
+
+export interface AntigravityUnfinishedBackgroundTurnResult {
+  unfinished: boolean;
+  kind: "active_background_task" | "corroborated_background_wait" | "wait_promise" | null;
+  reason: string | null;
+  unfinishedTaskIds: string[];
+}
+
+export function detectAntigravityUnfinishedBackgroundTurn(input: {
+  proseReply: string | null | undefined;
+  entries: AntigravityNormEntry[] | null | undefined;
+  backgroundState: AntigravityTurnBackgroundState | null | undefined;
+}): AntigravityUnfinishedBackgroundTurnResult {
+  const reply = (input.proseReply ?? "").trim();
+  const bg = input.backgroundState ?? emptyAntigravityTurnBackgroundState();
+  const stepsProgress = getAntigravityLastStepsProgress(input.entries);
+
+  if (bg.unfinishedCommandTasks.length > 0 && !isAntigravityCleanExitProse(reply)) {
+    const taskIds = bg.unfinishedCommandTasks.map((t) => t.taskId);
+    const mentionsRunningTask = taskIds.some((id) => {
+      const shortId = id.includes("/") ? (id.split("/").pop() ?? id) : id;
+      return shortId.length > 0 && reply.includes(shortId);
+    });
+    const waitingOnActiveTask =
+      reply.length === 0 ||
+      stepsProgress.unfinished > 0 ||
+      isAntigravityWaitPromise(reply) ||
+      isAntigravityInTurnBackgroundWait(reply) ||
+      (mentionsRunningTask && !isAntigravityCompletedReportProse(reply));
+    if (waitingOnActiveTask) {
+      return {
+        unfinished: true,
+        kind: "active_background_task",
+        unfinishedTaskIds: taskIds,
+        reason:
+          `agy kết thúc lượt khi trong brain vẫn còn ${taskIds.length} tác vụ nền chưa xong ` +
+          `(${taskIds.slice(0, 3).join(", ")})`,
+      };
+    }
+  }
+
+  if (
+    (bg.lastToolObservedRunning || stepsProgress.unfinished > 0) &&
+    bg.finalResponseToolCalls === 0 &&
+    isAntigravityInTurnBackgroundWait(reply)
+  ) {
+    const cues: string[] = [];
+    if (bg.lastToolRunningSignal) cues.push(bg.lastToolRunningSignal);
+    if (stepsProgress.unfinished > 0) cues.push(`${stepsProgress.unfinished}/${stepsProgress.total} bước dở`);
+    return {
+      unfinished: true,
+      kind: "corroborated_background_wait",
+      unfinishedTaskIds: [],
+      reason:
+        `agy dừng giữa chừng khi tác vụ nền/khóa ngoài vẫn đang chạy (${cues.join(", ")}) ` +
+        `và đặt hẹn chờ trong lượt nhưng không gọi công cụ`,
+    };
+  }
+
+  if (isAntigravityWaitPromise(reply) || (bg.finalResponseToolCalls === 0 && isAntigravityInTurnBackgroundWait(reply))) {
+    return {
+      unfinished: true,
+      kind: "wait_promise",
+      unfinishedTaskIds: [],
+      reason:
+        `agy kết thúc lượt bằng câu tiến độ chờ lệnh nền/hẹn giờ ngắn trong lượt — ` +
+        `phần việc sau chưa chạy`,
+    };
+  }
+
+  return {
+    unfinished: false,
+    kind: null,
+    reason: null,
+    unfinishedTaskIds: [],
+  };
 }
 
 // GEM-1892 — agy `-p` keeps the process alive after the model's final answer while any
@@ -543,8 +811,24 @@ export async function findAntigravityRunByTurnMarker(
     knownBrainId?: string;
     fromOffset?: number;
   } = {},
-): Promise<{ brainId: string; entries: AntigravityNormEntry[]; reply: string; found: boolean; turnOffset: number }> {
-  if (!turnMarker) return { brainId: "", entries: [], reply: "", found: false, turnOffset: 0 };
+): Promise<{
+  brainId: string;
+  entries: AntigravityNormEntry[];
+  reply: string;
+  found: boolean;
+  turnOffset: number;
+  backgroundState: AntigravityTurnBackgroundState;
+}> {
+  if (!turnMarker) {
+    return {
+      brainId: "",
+      entries: [],
+      reply: "",
+      found: false,
+      turnOffset: 0,
+      backgroundState: emptyAntigravityTurnBackgroundState(),
+    };
+  }
   const attempts = opts.attempts ?? 8;
   const delayMs = opts.delayMs ?? 700;
   const scanLimit = opts.scanLimit ?? 25;
@@ -555,7 +839,12 @@ export async function findAntigravityRunByTurnMarker(
   // never appears we must still return the brain we DID match by turnMarker (with its
   // entries) instead of "not found" — otherwise the caller misreports a successful
   // work run as an empty-reply failure. Lesson: evolution-log/01-paperclip.md.
-  let matchedNoReply: { brainId: string; entries: AntigravityNormEntry[]; turnOffset: number } | null = null;
+  let matchedNoReply: {
+    brainId: string;
+    entries: AntigravityNormEntry[];
+    turnOffset: number;
+    backgroundState: AntigravityTurnBackgroundState;
+  } | null = null;
   for (let attempt = 0; attempt < attempts; attempt++) {
     const pinnedBrainId: string = matchedNoReply?.brainId || opts.knownBrainId || "";
     const pinnedOffset: number = matchedNoReply ? matchedNoReply.turnOffset : (opts.fromOffset ?? 0);
@@ -568,10 +857,16 @@ export async function findAntigravityRunByTurnMarker(
           reply: direct.reply,
           found: true,
           turnOffset: direct.turnOffset,
+          backgroundState: direct.backgroundState,
         };
       }
       if (direct.found) {
-        matchedNoReply = { brainId: pinnedBrainId, entries: direct.entries, turnOffset: direct.turnOffset };
+        matchedNoReply = {
+          brainId: pinnedBrainId,
+          entries: direct.entries,
+          turnOffset: direct.turnOffset,
+          backgroundState: direct.backgroundState,
+        };
         if (attempt < attempts - 1) await sleep(delayMs);
         continue;
       }
@@ -599,11 +894,11 @@ export async function findAntigravityRunByTurnMarker(
           const slice = buf.subarray(turnOffset).toString("utf8");
           const r = parseAntigravityRunEntries(slice, turnMarker);
           if (r.found && r.reply) {
-            return { brainId: name, entries: r.entries, reply: r.reply, found: true, turnOffset };
+            return { brainId: name, entries: r.entries, reply: r.reply, found: true, turnOffset, backgroundState: r.backgroundState };
           }
           // turnMarker matched but no prose yet — remember the freshest entries in case
           // no prose ever arrives (work run). Overwrite each pass for the fullest set.
-          if (r.found) matchedNoReply = { brainId: name, entries: r.entries, turnOffset };
+          if (r.found) matchedNoReply = { brainId: name, entries: r.entries, turnOffset, backgroundState: r.backgroundState };
         } catch { /* skip */ }
       }
     } catch { /* brain root missing */ }
@@ -619,9 +914,17 @@ export async function findAntigravityRunByTurnMarker(
       reply: "",
       found: true,
       turnOffset: matchedNoReply.turnOffset,
+      backgroundState: matchedNoReply.backgroundState,
     };
   }
-  return { brainId: "", entries: [], reply: "", found: false, turnOffset: 0 };
+  return {
+    brainId: "",
+    entries: [],
+    reply: "",
+    found: false,
+    turnOffset: 0,
+    backgroundState: emptyAntigravityTurnBackgroundState(),
+  };
 }
 
 // Read + normalize ONE known brain's run entries (used by the live transcript poller
@@ -635,22 +938,52 @@ export async function readAntigravityRunEntries(
   brainId: string,
   turnMarker: string,
   fromOffset = 0,
-): Promise<{ brainId: string; entries: AntigravityNormEntry[]; reply: string; found: boolean; turnOffset: number }> {
-  if (!brainId) return { brainId: "", entries: [], reply: "", found: false, turnOffset: 0 };
+): Promise<{
+  brainId: string;
+  entries: AntigravityNormEntry[];
+  reply: string;
+  found: boolean;
+  turnOffset: number;
+  backgroundState: AntigravityTurnBackgroundState;
+}> {
+  if (!brainId) {
+    return {
+      brainId: "",
+      entries: [],
+      reply: "",
+      found: false,
+      turnOffset: 0,
+      backgroundState: emptyAntigravityTurnBackgroundState(),
+    };
+  }
   const file = path.join(antigravityBrainRoot(), brainId, ".system_generated", "logs", "transcript.jsonl");
   try {
     if (fromOffset > 0) {
       const slice = await readFrom(file, fromOffset);
       if (slice !== null) {
         const r = parseAntigravityRunEntries(slice, turnMarker);
-        if (r.found) return { brainId, entries: r.entries, reply: r.reply, found: true, turnOffset: fromOffset };
+        if (r.found) return { brainId, entries: r.entries, reply: r.reply, found: true, turnOffset: fromOffset, backgroundState: r.backgroundState };
       }
     }
     const buf = await fs.readFile(file);
     const r = parseAntigravityRunEntries(buf.toString("utf8"), turnMarker);
-    return { brainId, entries: r.entries, reply: r.reply, found: r.found, turnOffset: r.found ? turnLineOffset(buf, turnMarker) : 0 };
+    return {
+      brainId,
+      entries: r.entries,
+      reply: r.reply,
+      found: r.found,
+      turnOffset: r.found ? turnLineOffset(buf, turnMarker) : 0,
+      backgroundState: r.backgroundState,
+    };
   } catch {
-    return { brainId: "", entries: [], reply: "", found: false, turnOffset: 0 };
+    return {
+      brainId: "",
+      entries: [],
+      reply: "",
+      found: false,
+      turnOffset: 0,
+      backgroundState: emptyAntigravityTurnBackgroundState(),
+    };
   }
 }
 
@@ -974,6 +1307,9 @@ export async function inspectAntigravityRunState(
   lastActivityMs: number | null;
   reply: string;
   unfinishedStepsCount: number;
+  unfinishedBackgroundTasksCount: number;
+  unfinishedBackgroundTaskIds: string[];
+  unfinishedBackgroundReason: string | null;
 }> {
   try {
     const res = await findAntigravityRunByTurnMarker(turnMarker, {
@@ -984,7 +1320,17 @@ export async function inspectAntigravityRunState(
       knownBrainId: opts.knownBrainId || undefined,
     });
     if (!res.found) {
-      return { found: false, brainId: "", lastEntryKind: null, lastActivityMs: null, reply: "", unfinishedStepsCount: 0 };
+      return {
+        found: false,
+        brainId: "",
+        lastEntryKind: null,
+        lastActivityMs: null,
+        reply: "",
+        unfinishedStepsCount: 0,
+        unfinishedBackgroundTasksCount: 0,
+        unfinishedBackgroundTaskIds: [],
+        unfinishedBackgroundReason: null,
+      };
     }
     let lastActivityMs: number | null = null;
     if (res.brainId) {
@@ -996,6 +1342,11 @@ export async function inspectAntigravityRunState(
       }
     }
     const last = res.entries.length > 0 ? res.entries[res.entries.length - 1] : null;
+    const unfinishedBg = detectAntigravityUnfinishedBackgroundTurn({
+      proseReply: res.reply,
+      entries: res.entries,
+      backgroundState: res.backgroundState,
+    });
     return {
       found: true,
       brainId: res.brainId,
@@ -1003,8 +1354,21 @@ export async function inspectAntigravityRunState(
       lastActivityMs,
       reply: res.reply,
       unfinishedStepsCount: getAntigravityLastStepsProgress(res.entries).unfinished,
+      unfinishedBackgroundTasksCount: res.backgroundState.unfinishedCommandTasks.length,
+      unfinishedBackgroundTaskIds: res.backgroundState.unfinishedCommandTasks.map((t) => t.taskId),
+      unfinishedBackgroundReason: unfinishedBg.unfinished ? unfinishedBg.reason : null,
     };
   } catch {
-    return { found: false, brainId: "", lastEntryKind: null, lastActivityMs: null, reply: "", unfinishedStepsCount: 0 };
+    return {
+      found: false,
+      brainId: "",
+      lastEntryKind: null,
+      lastActivityMs: null,
+      reply: "",
+      unfinishedStepsCount: 0,
+      unfinishedBackgroundTasksCount: 0,
+      unfinishedBackgroundTaskIds: [],
+      unfinishedBackgroundReason: null,
+    };
   }
 }

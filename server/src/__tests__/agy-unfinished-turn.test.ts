@@ -4,11 +4,13 @@ import { describe, expect, it } from "vitest";
 import {
   countAntigravityActionCalls,
   countAntigravityMutationCalls,
+  detectAntigravityUnfinishedBackgroundTurn,
   getAntigravityLastStepsProgress,
   hasAntigravityUnfinishedSteps,
   isAntigravityNoProseUnfinishedSteps,
   isAntigravityUnfinishedPromise,
   isAntigravityWaitPromise,
+  parseAntigravityRunEntries,
   summarizeAntigravityWork,
 } from "@paperclipai/adapter-antigravity-local/server";
 import { planQuotaRetry, TRANSIENT_RETRY_ERROR_CODES } from "../services/quota-retry.js";
@@ -211,5 +213,284 @@ describe("antigravity_unfinished_turn — không lời kết + update_steps còn
       "utf8",
     );
     expect(execSrc).toMatch(/isAntigravityNoProseUnfinishedSteps\(\{\s*proseReply,\s*entries:\s*detected\.entries\s*\}\)/);
+    expect(execSrc).toMatch(/detectAntigravityUnfinishedBackgroundTurn\(/);
+  });
+});
+
+// GEM-3367 (04/12/2026) — mở rộng GEM-3304: bắt lượt có lời văn cuối nhưng còn lệnh nền chưa xong,
+// ưu tiên đọc trạng thái tác vụ nền trong brain/transcript agy (không đoán bừa bằng từ khoá).
+describe("antigravity_unfinished_turn — lời văn cuối + lệnh nền chưa xong (GEM-3367)", () => {
+  it("ca thật 9509432a (jennie-shorts): quên phát tool_call ở lượt cuối và viết chờ kết thúc rồi sẽ tiếp tục", () => {
+    const marker = "agy_prompt_9509432a-d8d6-412d-a91a-6fc5c91b8d71.md";
+    const raw = [
+      JSON.stringify({ step_index: 0, source: "USER_EXPLICIT", type: "USER_INPUT", content: marker }),
+      JSON.stringify({
+        step_index: 111,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        tool_calls: [{ name: "edit_file", args: { Path: "scripts/facebook_bulk_reel_schedule.py" } }],
+        content: "",
+      }),
+      JSON.stringify({
+        step_index: 112,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "DONE",
+        content: "Applied 5 edits (5 replacements) in scripts/facebook_bulk_reel_schedule.py.",
+      }),
+      JSON.stringify({
+        step_index: 115,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        tool_calls: [],
+        content:
+          "Đã kiểm tra ảnh thu nhỏ tiếng Anh cho cả 2 video (`n0vGktDVLcI/en.jpg` và `ku7v_xKFcWI/en.jpg`).\n\n" +
+          "Đã tìm ra nguyên nhân gốc lỗi `fb_profile` tại lượt trước.\n\n" +
+          "Hiện đang chạy `jennie_shorts.py retry --account fb_profile` và `jennie_shorts.py schedule --only fb_profile` ở nền để lên lịch nốt 2 slot `2026-12-09` trên trang cá nhân Jennie.Chờ kết thúc rồi sẽ tiếp tục `daily_collage.py post` và gắn 2 thumbnail tiếng Anh.",
+      }),
+      JSON.stringify({ step_index: 116, source: "USER_EXPLICIT", type: "USER_INPUT", content: "agy_prompt_7a297b42.md" }),
+    ].join("\n");
+
+    const parsed = parseAntigravityRunEntries(raw, marker);
+    expect(parsed.found).toBe(true);
+    expect(parsed.backgroundState.finalResponseToolCalls).toBe(0);
+    const res = detectAntigravityUnfinishedBackgroundTurn({
+      proseReply: parsed.reply,
+      entries: parsed.entries,
+      backgroundState: parsed.backgroundState,
+    });
+    expect(res.unfinished).toBe(true);
+  });
+
+  it("ca thật 7fae90cd (edge-predictive-researcher): push_detached running + update_steps 6/7 dở + đặt hẹn 20 giây", () => {
+    const marker = "agy_prompt_7fae90cd-5acd-4381-94d3-4091d7215d8c.md";
+    const steps7fae = JSON.stringify([
+      { status: "done", title: "Checkout GEM-3315" },
+      { status: "in_progress", title: "Đẩy bản định sẵn lên origin/main" },
+      { status: "pending", title: "Chạy SP-REL1" },
+      { status: "pending", title: "Chạy DC-PWR1" },
+      { status: "pending", title: "Ghi báo cáo" },
+      { status: "pending", title: "Cập nhật evolution-log" },
+      { status: "pending", title: "Đóng vé" },
+    ]);
+    const raw = [
+      JSON.stringify({ step_index: 0, source: "USER_EXPLICIT", type: "USER_INPUT", content: marker }),
+      JSON.stringify({
+        step_index: 107,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        tool_calls: [{ name: "update_steps", args: { steps: steps7fae } }],
+        content: "",
+      }),
+      JSON.stringify({
+        step_index: 128,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "RUNNING",
+        content: "Created At: 2026-12-04T06:32:07+07:00\nTool is running as a background task with task id: 3c65983e-ce82-4c50-8b6a-fce30ee199b8/task-128\nTask Description: selftest",
+      }),
+      JSON.stringify({
+        step_index: 130,
+        source: "SYSTEM",
+        type: "SYSTEM_MESSAGE",
+        content: 'sender=3c65983e-ce82-4c50-8b6a-fce30ee199b8/task-128 content=Task id "3c65983e-ce82-4c50-8b6a-fce30ee199b8/task-128" finished with result: Command exited with code 0.',
+      }),
+      JSON.stringify({
+        step_index: 131,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        tool_calls: [{ name: "run_command", args: { CommandLine: "Get-Content logs/push_detached/20261204-063154-e3a77dde0.json" } }],
+        content: "",
+      }),
+      JSON.stringify({
+        step_index: 132,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "DONE",
+        content: 'Command exited with code 0.\n{\n "hashes": ["e3a77dde06cba4b57396632a3196f3a0f95b890c"],\n "status": "running",\n "pid": 48916\n}',
+      }),
+      JSON.stringify({
+        step_index: 133,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        tool_calls: [],
+        content: "Lượt đẩy bản định sẵn `e3a77dde06` lên `origin/main` vẫn đang chạy (`pid=48916`). Tôi đặt hẹn 20 giây để chờ hoàn tất trước khi chạy nghiên cứu.",
+      }),
+    ].join("\n");
+
+    const parsed = parseAntigravityRunEntries(raw, marker);
+    expect(parsed.found).toBe(true);
+    expect(parsed.backgroundState.unfinishedCommandTasks).toHaveLength(0);
+    expect(parsed.backgroundState.lastToolObservedRunning).toBe(true);
+    expect(parsed.backgroundState.lastToolRunningSignal).toBe("push_detached_running");
+
+    const res = detectAntigravityUnfinishedBackgroundTurn({
+      proseReply: parsed.reply,
+      entries: parsed.entries,
+      backgroundState: parsed.backgroundState,
+    });
+    expect(res.unfinished).toBe(true);
+    expect(res.kind).toBe("corroborated_background_wait");
+  });
+
+  it("ca thật ccd26c5d / 3a50b131: tác vụ nền vẫn RUNNING trong brain (kể cả sau thông báo still running after 600s) -> bị bắt", () => {
+    const marker = "agy_prompt_ccd26c5d.md";
+    const raw = [
+      JSON.stringify({ step_index: 0, source: "USER_EXPLICIT", type: "USER_INPUT", content: marker }),
+      JSON.stringify({
+        step_index: 386,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "RUNNING",
+        content: "Tool is running as a background task with task id: 71f54884-1b6e-4b6a-b01e-e007b45158e3/task-386\nTask Description: preview_public",
+      }),
+      JSON.stringify({
+        step_index: 396,
+        source: "SYSTEM",
+        type: "SYSTEM_MESSAGE",
+        content: "sender=71f54884-1b6e-4b6a-b01e-e007b45158e3/task-386 content=Background command is still running after 600s",
+      }),
+      JSON.stringify({
+        step_index: 398,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "DONE",
+        content: "Task: 71f54884-1b6e-4b6a-b01e-e007b45158e3/task-386\nStatus: RUNNING",
+      }),
+      JSON.stringify({
+        step_index: 404,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        tool_calls: [],
+        content: "Lệnh chạy lại `preview_public` (`task-386`, PID `18392`) vẫn đang chạy tích cực, nên em tiếp tục chờ task hoàn tất trước khi chốt kết quả và ghi báo cáo.",
+      }),
+    ].join("\n");
+
+    const parsed = parseAntigravityRunEntries(raw, marker);
+    expect(parsed.backgroundState.unfinishedCommandTasks.map((t) => t.taskId)).toEqual([
+      "71f54884-1b6e-4b6a-b01e-e007b45158e3/task-386",
+    ]);
+    const res = detectAntigravityUnfinishedBackgroundTurn({
+      proseReply: parsed.reply,
+      entries: parsed.entries,
+      backgroundState: parsed.backgroundState,
+    });
+    expect(res.unfinished).toBe(true);
+    expect(res.kind).toBe("active_background_task");
+  });
+
+  it("các lượt đã xong (timer tự huỷ, IsDaemon, đẩy nền hoàn tất, scheduledWakeAt, quên update_steps cuối) KHÔNG bị bắt nhầm", () => {
+    const marker = "agy_prompt_done_run.md";
+    const rawWithTimerAndDaemon = [
+      JSON.stringify({ step_index: 0, source: "USER_EXPLICIT", type: "USER_INPUT", content: marker }),
+      JSON.stringify({
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        tool_calls: [{ name: "schedule", args: { DurationSeconds: 30, TimerCondition: "any" } }],
+        content: "",
+      }),
+      JSON.stringify({
+        step_index: 2,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "RUNNING",
+        content: "Tool is running as a background task with task id: aaa/task-2\nTask Description: Timer: 30s, Prompt: Check",
+      }),
+      JSON.stringify({
+        step_index: 3,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        tool_calls: [{ name: "run_command", args: { CommandLine: "npm run dev", IsDaemon: true } }],
+        content: "",
+      }),
+      JSON.stringify({
+        step_index: 4,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "RUNNING",
+        content: "Tool is running as a background task with task id: aaa/task-4\nTask Description: npm run dev",
+      }),
+      JSON.stringify({
+        step_index: 5,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        tool_calls: [],
+        content:
+          "Đã hoàn tất đóng slot và commit `cd823246` (đang đẩy nền qua `push_via_worktree.py`). " +
+          "Vé đã chuyển `backlog` với `scheduledWakeAt: 2026-12-04T17:00:00Z` để Wake 2 đo `P6=0/P7=0` và đóng `done` ạ.",
+      }),
+    ].join("\n");
+
+    const parsed = parseAntigravityRunEntries(rawWithTimerAndDaemon, marker);
+    expect(parsed.backgroundState.unfinishedCommandTasks).toHaveLength(0);
+    expect(parsed.backgroundState.unfinishedTimerTasks).toHaveLength(1);
+    expect(
+      detectAntigravityUnfinishedBackgroundTurn({
+        proseReply: parsed.reply,
+        entries: parsed.entries,
+        backgroundState: parsed.backgroundState,
+      }).unfinished,
+    ).toBe(false);
+
+    for (const doneReply of [
+      "Dạ `task-179` (`audit_all.py`) vừa hoàn tất với kết quả `✅ 9 detector OK` (exit 0) ạ.",
+      "Đã commit `f25b821005` trên `main` (đang đẩy nền qua `push_via_worktree.py`); `pc.py read --issue GEM-3156` xác nhận `status=done`.",
+      "Lệnh `git commit` gặp `.git/index.lock` từ tiến trình khác; nội dung bài và trạng thái `done_verified` đã hoàn tất trên production.",
+      "Worker `safe_restart_paperclip.py` đang chờ; vé `GEM-3304` đã chuyển `backlog` với `scheduledWakeAt` để tự dậy đo `P6=0` và đóng `done` ạ.",
+    ]) {
+      expect(
+        detectAntigravityUnfinishedBackgroundTurn({
+          proseReply: doneReply,
+          entries: [{ agyKind: "tool_call", name: "update_steps", input: { steps: [{ status: "in_progress", title: "B1" }] } }],
+          backgroundState: null,
+        }).unfinished,
+      ).toBe(false);
+    }
+  });
+
+  it("ca thật 3dc23be8: lệnh phụ ghi sổ cuối wake vẫn RUNNING nhưng model đã viết báo cáo hoàn tất và đóng vé -> KHÔNG bắt nhầm", () => {
+    const marker = "agy_prompt_3dc23be8.md";
+    const raw = [
+      JSON.stringify({ step_index: 0, source: "USER_EXPLICIT", type: "USER_INPUT", content: marker }),
+      JSON.stringify({
+        step_index: 113,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "RUNNING",
+        content: "Tool is running as a background task with task id: 3f32c6c7-1487-4d4e-b72d-9edab6850660/task-113\nTask Description: append_today",
+      }),
+      JSON.stringify({
+        step_index: 115,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "DONE",
+        content: "Task: 3f32c6c7-1487-4d4e-b72d-9edab6850660/task-113\nStatus: RUNNING",
+      }),
+      JSON.stringify({
+        step_index: 117,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        tool_calls: [],
+        content:
+          "Em đã hoàn thành và đóng vé `GEM-3163` (`status=done`, commit `7453d685c5`, đang đẩy nền qua `push_via_worktree.py`) ạ.",
+      }),
+    ].join("\n");
+
+    const parsed = parseAntigravityRunEntries(raw, marker);
+    expect(parsed.backgroundState.unfinishedCommandTasks).toHaveLength(1);
+    const res = detectAntigravityUnfinishedBackgroundTurn({
+      proseReply: parsed.reply,
+      entries: parsed.entries,
+      backgroundState: parsed.backgroundState,
+    });
+    expect(res.unfinished).toBe(false);
+  });
+
+  it("lượt bị bắt chạy tiếp cùng agent, cùng model, có trần 2 lần qua planQuotaRetry", () => {
+    const base = { runId: "9509432a", issueId: "issue-1", fromTimer: true, now: new Date("2026-12-04T00:00:00Z"), random: () => 0 };
+    expect(planQuotaRetry({ ...base, errorCode: "antigravity_unfinished_turn", priorAttempts: 0 })?.attempt).toBe(1);
+    expect(planQuotaRetry({ ...base, errorCode: "antigravity_unfinished_turn", priorAttempts: 1 })?.attempt).toBe(2);
+    expect(planQuotaRetry({ ...base, errorCode: "antigravity_unfinished_turn", priorAttempts: 2 })).toBeNull();
   });
 });
