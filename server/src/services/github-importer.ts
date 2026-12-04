@@ -304,29 +304,9 @@ async function insertRow(
     return data;
   }
 
-  // skill — uses existing company_skills shape which differs slightly.
-  try {
-    const { data, error } = await supabase
-      .from('company_skills')
-      .insert({
-        slug: info.name,
-        name: info.name,
-        description: info.description,
-        source_type: 'github',
-        source_locator: sourceUrl,
-        source_ref: sourceRef,
-        disk_path: diskPath,
-        metadata: {},
-        file_inventory: {},
-      })
-      .select()
-      .single();
-    if (error) throw error;
-    return data;
-  } catch {
-    // Fallback to plugin_registry if company_skills schema mismatches
-    return insertRow('plugin', info, diskPath, sourceUrl, sourceRef);
-  }
+  // skill: company_skills bắt buộc company_id/key/markdown và không có disk_path nên lệnh ghi cũ LUÔN hỏng
+  // rồi rơi về plugin_registry. Ghi thẳng vào plugin_registry như thực tế vẫn chạy (GEM-3333).
+  return insertRow('plugin', info, diskPath, sourceUrl, sourceRef);
 }
 
 /**

@@ -922,7 +922,7 @@ router.post('/content-pipeline/agent-review', async (req, res) => {
     // Gửi message vào channel với @mention agent
     const { error } = await supabase.from('war_room_messages').insert({
       channel_id: channel.id,
-      sender: 'ops-pipeline',
+      sender_type: 'system', sender_id: 'ops-pipeline', sender_name: 'Ops Pipeline',
       content: `@${agent} ${task}`,
       metadata: { script_id, type: 'agent_review_request', agent },
       created_at: new Date().toISOString(),

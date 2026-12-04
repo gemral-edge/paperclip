@@ -46,10 +46,10 @@ export class UTMService {
     referrer?: string;
   }): Promise<void> {
     try {
-      await supabase.from('crm_interactions').insert({
+      const { error } = await supabase.from('crm_interactions').insert({
         customer_id: params.customerId,
         interaction_type: 'page_visit',
-        channel: 'web',
+        channel_type: 'web',
         metadata: {
           ...params.utm,
           page_url: params.pageUrl,
@@ -57,6 +57,7 @@ export class UTMService {
           session_id: params.sessionId,
         },
       });
+      if (error) throw error;
     } catch (err: any) {
       console.warn('[UTM] Track visit error:', err.message);
     }
