@@ -61,6 +61,7 @@ import {
 } from "./services/fleet-throttle.js";
 import { markAlive } from "./services/liveness-tracker.js";
 import { startEventLoopMonitor } from "./services/event-loop-monitor.js";
+import { ensureNormalPriority } from "./services/process-priority.js";
 import { resolvePaperclipInstanceRoot } from "./home-paths.js";
 import { createStorageServiceFromConfig } from "./storage/index.js";
 import { printStartupBanner } from "./startup-banner.js";
@@ -110,6 +111,13 @@ export async function startServer(): Promise<StartedServer> {
     redirectStdioToServerLog();
   }
   if (!process.env.VITEST) {
+    // pm2 bật từ tác vụ hẹn giờ Windows chạy BelowNormal ⇒ máy chủ bị bỏ đói CPU khi máy bận (05/12).
+    try {
+      const prio = ensureNormalPriority();
+      if (prio.changed) logger.warn(prio, "process priority raised to normal (was started below normal)");
+    } catch (err) {
+      logger.warn({ err }, "could not raise process priority");
+    }
     const diagReport = configureDiagnosticReport();
     logger.info(
       {

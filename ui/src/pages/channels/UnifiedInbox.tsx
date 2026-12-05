@@ -4,6 +4,7 @@
 
 import { useState, useCallback, useMemo, useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useAutoMarkOpenConversationRead } from "@/hooks/useAutoMarkOpenConversationRead";
 import { MessageSquare, Users, Settings, Bell, BellOff, RefreshCw, Keyboard, HelpCircle, ExternalLink, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { channelsApi, type ChannelSession } from "@/api/channels";
@@ -238,6 +239,13 @@ export function UnifiedInbox() {
   const handleAction = useCallback(() => {
     refetch();
   }, [refetch]);
+
+  // Tin mới vào cuộc chat đang mở (chị đang xem) ⇒ tự đánh dấu đã đọc, không bắt bấm lại dòng đó.
+  const markOpenRead = useCallback(
+    (key: string) => channelsApi.markRead(key, false).then(() => refetch()),
+    [refetch],
+  );
+  useAutoMarkOpenConversationRead(selected?.session_key ?? null, selected?.unread_count || 0, markOpenRead);
 
   const displayName = selected?.customer?.display_name || selected?.sender_name || selected?.sender_id || "Khách hàng";
 
