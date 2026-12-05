@@ -55,6 +55,7 @@ import {
   isAntigravityNoProseUnfinishedSteps,
   detectAntigravityModelNotAvailable,
   detectAntigravityAccountDisabled,
+  detectAntigravityAccountNeedsVerification,
   detectAntigravityInvalidRequest,
   ANTIGRAVITY_IDLE_AFTER_ANSWER_DEFAULT_SEC,
   shouldReapAntigravityIdleAfterAnswer,
@@ -69,6 +70,7 @@ import {
   getAntigravityPoolAccountCount,
   markAntigravityAccountBanned,
   markAntigravityAccountHealthy,
+  markAntigravityAccountNeedsVerification,
   planForAntigravityAccount,
   readAntigravityPoolAccounts,
   rotateAntigravityAccountOnQuota,
@@ -1279,7 +1281,18 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     let clearSession = false;
     const modelGap = !exitOk ? detectAntigravityModelNotAvailable({ stderr: attempt.proc.stderr }) : null;
     const accountDisabled = !exitOk ? detectAntigravityAccountDisabled({ stderr: attempt.proc.stderr }) : null;
-    if (accountDisabled?.disabled) {
+    const accountNeedsVerification = !exitOk
+      ? detectAntigravityAccountNeedsVerification({ stderr: attempt.proc.stderr })
+      : null;
+    if (accountNeedsVerification?.needsVerification && !accountDisabled?.disabled) {
+      // GEM-3488: lỗi tài khoản (Google đòi xác minh), không phải lỗi của agent — mã riêng để máy chấm rà đêm
+      // không tính cho agent. KHÔNG nằm trong danh sách quota-retry: chạy lại cùng tài khoản vô ích; switcher
+      // requeue vé khi chị đăng nhập xác minh / chuyển tài khoản (REQUEUE_ELIGIBLE_ERROR_CODES).
+      errorCode = "antigravity_account_needs_verification";
+      errorMessage =
+        `Tài khoản Google Antigravity "${verificationFlaggedEmail ?? lastActiveAccountEmail ?? "active"}" bị Google đòi ` +
+        `xác minh (not eligible for Antigravity) — cần đăng nhập xác minh trên trình duyệt. ${accountNeedsVerification.line ?? ""}`.trim();
+    } else if (accountDisabled?.disabled) {
       // GEM-2265: lỗi tài khoản, không phải lỗi của agent — mã riêng để CEO/máy chấm không tính cho agent
       // và quota-retry KHÔNG hẹn chạy lại (mã này không nằm trong danh sách retry).
       errorCode = "antigravity_account_disabled";
@@ -1539,6 +1552,9 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
 
   const modelsTried: string[] = [];
   let lastActiveAccountEmail = getActiveAntigravityAccountEmail();
+  // GEM-3488: tài khoản bị Google đòi xác minh trong lượt này (email switcher đọc WinCred — đúng tài khoản CLI).
+  let verificationFlaggedEmail: string | null = null;
+  let verificationRotations = 0;
   const initial = await (async () => {
     try {
       for (let i = 0; ; i++) {
@@ -1700,6 +1716,51 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
             );
             conversationId = "";
             attempt = await runAttempt(conversationId, attemptModel);
+          }
+        }
+
+        // GEM-3488 (06/12/2026): Google đòi xác minh tài khoản ("not eligible for Antigravity. Verify your account
+        // to continue"). Chạy lại CÙNG tài khoản vô ích (05/12: 2 lượt sau mở trên maow390@ đều hỏng ngay) →
+        // đánh dấu `needs_verification` (loại khỏi vòng xoay tới khi chị đăng nhập xác minh), switcher chuyển CLI
+        // sang tài khoản sẵn sàng kế tiếp, rồi chạy lại 1 lần CÙNG model (đổi tài khoản Google, không đổi
+        // model/provider — luật 22/10 + 26/10). Trần 1 lần/lượt: tài khoản thứ 2 cũng bị đòi xác minh = sự cố
+        // diện rộng phía Google → dừng, không quét qua cả kho.
+        const needsVerification = detectAntigravityAccountNeedsVerification({ stderr: attempt.proc.stderr });
+        if ((attempt.proc.exitCode ?? 0) !== 0 && needsVerification.needsVerification) {
+          const mv = await markAntigravityAccountNeedsVerification(attemptAccountEmail, {
+            cwd,
+            runId,
+            reason: needsVerification.line,
+          });
+          verificationFlaggedEmail = mv.email ?? attemptAccountEmail ?? null;
+          const canRerun = mv.ok && mv.rotated && !!mv.newEmail && verificationRotations < 1;
+          await onLog(
+            "stderr",
+            `[paperclip] Tài khoản Google "${verificationFlaggedEmail ?? "active"}" bị Google đòi xác minh (not eligible for Antigravity) → ` +
+              `${mv.ok ? "đã đánh dấu needs_verification trong kho" : "đánh dấu LỖI (exit " + String(mv.exitCode) + ")"}` +
+              `${canRerun ? `, chuyển sang "${mv.newEmail}" và chạy lại 1 lần cùng model "${attemptModel}".` : ", KHÔNG chạy lại (không còn tài khoản sẵn sàng hoặc đã chuyển 1 lần trong lượt này)."}\n`,
+          );
+          if (!canRerun) return attempt;
+          verificationRotations += 1;
+          attemptAccountEmail = mv.newEmail;
+          lastActiveAccountEmail = mv.newEmail;
+          conversationId = ""; // hội thoại cũ thuộc tài khoản trước
+          attempt = await runAttempt(conversationId, attemptModel);
+          if (
+            (attempt.proc.exitCode ?? 0) !== 0 &&
+            detectAntigravityAccountNeedsVerification({ stderr: attempt.proc.stderr }).needsVerification
+          ) {
+            const mv2 = await markAntigravityAccountNeedsVerification(attemptAccountEmail, {
+              cwd,
+              runId,
+              reason: detectAntigravityAccountNeedsVerification({ stderr: attempt.proc.stderr }).line,
+            });
+            verificationFlaggedEmail = mv2.email ?? attemptAccountEmail ?? verificationFlaggedEmail;
+            await onLog(
+              "stderr",
+              `[paperclip] Tài khoản thứ 2 "${verificationFlaggedEmail ?? "active"}" cũng bị đòi xác minh → dừng lượt, không quét tiếp kho.\n`,
+            );
+            return attempt;
           }
         }
 

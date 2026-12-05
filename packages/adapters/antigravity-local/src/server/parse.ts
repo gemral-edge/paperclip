@@ -1249,9 +1249,30 @@ export function detectAntigravityAccountDisabled(input: { stderr?: string | null
   return { disabled: line !== null, line };
 }
 
+// GEM-3488 (06/12/2026): Google đòi xác minh tài khoản — `Eligibility check failed: Your current account is not
+// eligible for Antigravity. Verify your account to continue.` + link `accounts.google.com … flowName=GlifWebSignIn`.
+// Đo 05/12 14:31–14:32: 3 lượt (Gem Kỹ Sư ×1, Gem Kỹ Sư 2 ×2) trên maow390@ (log `cli-20261205_1431*.log`), bị ghi
+// `adapter_failed`. KHÁC lỗi 5xx/EOF (ELIGIBILITY_TRANSIENT_RE): chạy lại CÙNG tài khoản vẫn hỏng tới khi chủ tài
+// khoản đăng nhập xác minh trên trình duyệt. KHÁC khoá ToS: tài khoản còn dùng được sau khi xác minh.
+const ACCOUNT_NEEDS_VERIFICATION_RE =
+  /(?:not eligible for Antigravity|verify your account to continue|verify your account in your browser)/i;
+
+/** STDERR-only: tài khoản Google đang dùng bị đòi xác minh trên trình duyệt trước khi dùng tiếp Antigravity. */
+export function detectAntigravityAccountNeedsVerification(input: { stderr?: string | null }): {
+  needsVerification: boolean;
+  line: string | null;
+} {
+  const line =
+    scanLines("", input.stderr ?? "")
+      .filter((l) => !l.startsWith("[paperclip]"))
+      .find((l) => ACCOUNT_NEEDS_VERIFICATION_RE.test(l)) ?? null;
+  return { needsVerification: line !== null, line };
+}
+
 /** Lượt chạy hỏng vì hết credits/quota (stderr) và KHÔNG phải lỗi đăng nhập → đáng thử model kế. */
 export function shouldAntigravityFallback(input: { stdout?: string; stderr: string }): boolean {
   if (detectAntigravityAccountDisabled({ stderr: input.stderr }).disabled) return false;
+  if (detectAntigravityAccountNeedsVerification({ stderr: input.stderr }).needsVerification) return false;
   if (!detectAntigravityQuotaExhausted({ stdout: "", stderr: input.stderr }).exhausted) return false;
   return !detectAntigravityAuthRequired({ stdout: "", stderr: input.stderr }).requiresAuth;
 }

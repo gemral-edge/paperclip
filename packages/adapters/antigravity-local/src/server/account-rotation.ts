@@ -255,6 +255,76 @@ export async function markAntigravityAccountBanned(
   }
 }
 
+export interface AntigravityNeedsVerificationResult {
+  ok: boolean;
+  exitCode: number | null;
+  /** Tài khoản bị đòi xác minh (switcher đọc WinCred — tài khoản agy CLI thật sự dùng). */
+  email: string | null;
+  /** Đã chuyển CLI sang tài khoản sẵn sàng khác (giữ nguyên model) hay chưa. */
+  rotated: boolean;
+  newEmail: string | null;
+  readyAccounts: number | null;
+}
+
+/**
+ * GEM-3488: đánh dấu tài khoản bị Google đòi xác minh (`status=needs_verification`) qua
+ * `agy_account_switcher.py mark-needs-verification`. Switcher loại tài khoản đó khỏi vòng xoay tới khi chị
+ * đăng nhập xác minh lại (`use <email>` / `unfreeze <email>`), báo chị Telegram 1 lần, rồi chuyển CLI sang
+ * tài khoản sẵn sàng kế tiếp (KHÔNG đổi model/provider — chỉ đổi tài khoản Google, luật 26/10).
+ */
+export async function markAntigravityAccountNeedsVerification(
+  email: string | null | undefined,
+  opts: {
+    cwd?: string;
+    timeoutMs?: number;
+    runId?: string | null;
+    reason?: string | null;
+    runner?: (cmd: string, args: string[], timeoutMs: number) => Promise<{ exitCode: number | null; stdout: string; stderr: string }>;
+  } = {},
+): Promise<AntigravityNeedsVerificationResult> {
+  const empty: AntigravityNeedsVerificationResult = {
+    ok: false,
+    exitCode: null,
+    email: email?.trim().toLowerCase() || null,
+    rotated: false,
+    newEmail: null,
+    readyAccounts: null,
+  };
+  const scriptPath = resolveAgyAccountSwitcherScript(opts.cwd);
+  if (!scriptPath && !opts.runner) return empty;
+  const args = [scriptPath ?? "agy_account_switcher.py", "mark-needs-verification", "--json"];
+  if (email && email.trim().length > 0) args.push("--email", email.trim());
+  if (opts.runId) args.push("--run-id", opts.runId);
+  if (opts.reason) args.push("--reason", opts.reason.slice(0, 300));
+  try {
+    const runner = opts.runner ?? defaultPythonRunner;
+    const { exitCode, stdout } = await runner("python", args, opts.timeoutMs ?? 60_000);
+    const lastLine =
+      stdout
+        .trim()
+        .split(/\r?\n/)
+        .reverse()
+        .find((l) => l.trim().startsWith("{")) ?? "";
+    let parsed: Record<string, unknown> = {};
+    try {
+      const obj = JSON.parse(lastLine);
+      if (typeof obj === "object" && obj !== null) parsed = obj as Record<string, unknown>;
+    } catch {
+      /* JSON hỏng → coi như chưa đánh dấu */
+    }
+    return {
+      ok: exitCode === 0 && parsed.ok === true,
+      exitCode,
+      email: typeof parsed.email === "string" ? parsed.email : empty.email,
+      rotated: parsed.rotated === true,
+      newEmail: typeof parsed.new_email === "string" ? parsed.new_email : null,
+      readyAccounts: typeof parsed.ready_accounts === "number" ? parsed.ready_accounts : null,
+    };
+  } catch {
+    return empty;
+  }
+}
+
 // ── GEM-1763: model theo gói tài khoản (ULTRA-only model trên tài khoản PRO) ────────────────
 
 export interface AntigravityPoolAccount {
@@ -287,7 +357,8 @@ export function readAntigravityPoolAccounts(homeDir: string = os.homedir()): Ant
 function isPoolAccountReady(acc: AntigravityPoolAccount, nowMs: number): boolean {
   // GEM-2265: tài khoản Google khoá (banned) không có giờ hồi → trước đây bị coi là "sẵn sàng" và nhánh
   // chuyển ULTRA (GEM-1763) có thể chọn đúng tài khoản đã bị khoá.
-  if (acc.status === "disabled" || acc.status === "banned") return false;
+  // GEM-3488: tài khoản đang bị Google đòi xác minh — không có giờ hồi, chỉ hết khi chị đăng nhập xác minh lại.
+  if (acc.status === "disabled" || acc.status === "banned" || acc.status === "needs_verification") return false;
   if (!acc.cooldownUntil) return true;
   const until = Date.parse(acc.cooldownUntil);
   return !Number.isFinite(until) || until <= nowMs;
