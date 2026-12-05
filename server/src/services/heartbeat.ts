@@ -1496,6 +1496,7 @@ export function heartbeatService(db: Db) {
         id: heartbeatRuns.id,
         createdAt: heartbeatRuns.createdAt,
         usageJson: heartbeatRuns.usageJson,
+        // egress-ok: session-rotation check, capped at maxSessionRuns+1 (>=4) rows, not polled
         resultJson: heartbeatRuns.resultJson,
         error: heartbeatRuns.error,
       })

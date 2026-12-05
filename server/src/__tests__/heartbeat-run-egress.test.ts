@@ -109,4 +109,14 @@ describe("issue runs poll stays light", () => {
       '"0053_heartbeat_runs_context_issue_idx"',
     );
   });
+
+  it("timetable (30s poll) ships only what summarizeResultJson reads", () => {
+    const timetable = read("../services/timetable.ts");
+    const fetchRuns = between(timetable, "async function fetchHeartbeatRuns(", "\n}\n");
+    expect(fetchRuns).toMatch(/resultJson: timetableResultSummarySql/);
+    expect(fetchRuns).not.toMatch(/heartbeatRuns\.resultJson\b/);
+    const summarize = between(timetable, "function summarizeResultJson(", "\n}\n");
+    const projection = between(timetable, "const timetableResultSummarySql = sql`", "`.mapWith");
+    for (const key of summarize.matchAll(/"(\w+)" in result/g)) expect(projection).toContain(`'${key[1]}'`);
+  });
 });

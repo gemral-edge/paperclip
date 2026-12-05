@@ -315,6 +315,20 @@ export function timetableService(db: Db) {
 // Source fetchers — each returns TimetableRow[]
 // ============================================================================
 
+// GEM-3450 (§6.5): the timetable polls every 30s and only feeds result_json to summarizeResultJson
+// (summary / delegations count / message, each cut to 140 chars). Shipping the whole object cost
+// ~700KB of pooler egress per poll (~207 runs/day x 6.4KB). Build just those three keys in SQL;
+// `delegations` becomes an array of the same length so the count and the "no delegations" branch hold.
+const timetableResultSummarySql = sql`case when jsonb_typeof(${heartbeatRuns.resultJson}) = 'object' then jsonb_strip_nulls(jsonb_build_object(
+  'summary', case when jsonb_typeof(${heartbeatRuns.resultJson} -> 'summary') = 'string' then left(${heartbeatRuns.resultJson} ->> 'summary', 140) end,
+  'message', case when jsonb_typeof(${heartbeatRuns.resultJson} -> 'message') = 'string' then left(${heartbeatRuns.resultJson} ->> 'message', 140) end,
+  'delegations', case when ${heartbeatRuns.resultJson} ? 'delegations' then (
+    case when jsonb_typeof(${heartbeatRuns.resultJson} -> 'delegations') = 'array'
+      then (select coalesce(jsonb_agg(0), '[]'::jsonb) from jsonb_array_elements(${heartbeatRuns.resultJson} -> 'delegations'))
+      else '[]'::jsonb end
+  ) end
+)) end`.mapWith(heartbeatRuns.resultJson);
+
 async function fetchHeartbeatRuns(
   db: Db,
   companyId: string,
@@ -345,7 +359,7 @@ async function fetchHeartbeatRuns(
       agentName: agents.name,
       agentConfig: agents.adapterConfig,
       sessionIdAfter: heartbeatRuns.sessionIdAfter,
-      resultJson: heartbeatRuns.resultJson,
+      resultJson: timetableResultSummarySql,
     })
     .from(heartbeatRuns)
     .leftJoin(agents, eq(agents.id, heartbeatRuns.agentId))
