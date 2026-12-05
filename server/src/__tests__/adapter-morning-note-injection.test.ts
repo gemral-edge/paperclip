@@ -83,15 +83,26 @@ describe("morning-note SSOT helper (GEM-3303)", () => {
     if (!existsSync(path.join(repoRoot, "memory", "agents"))) {
       return;
     }
-    for (const slug of ["yinyang-blog", "comment-responder", "yinyang-caption", "gem-engineer", "ceo", "gem-be"]) {
+    // GEM-3488: khối "Sáng nay nhớ" là dữ liệu SỐNG — agent tự xoá khi xong việc (yinyang-blog 05/12 22:06).
+    // Danh sách slug gán cứng đỏ mỗi lần agent dọn khối, nên so 2 chiều với chính file trên đĩa:
+    // file có khối → loader trả note; file không có → loader trả null.
+    const memRoot = path.join(repoRoot, "memory", "agents");
+    let withNote = 0;
+    for (const slug of await fs.readdir(memRoot)) {
+      const memPath = path.join(memRoot, slug, "MEMORY.md");
+      if (!existsSync(memPath) || !existsSync(path.join(repoRoot, "agents", slug, "AGENTS.md"))) continue;
+      const expected = extractMorningNoteBlock(await fs.readFile(memPath, "utf8"));
       const note = await loadAgentMorningNote({
         cwd: repoRoot,
         instructionsFilePath: path.join(repoRoot, "agents", slug, "AGENTS.md"),
       });
-      expect(note, `expected morning note for ${slug}`).not.toBeNull();
-      expect(Buffer.byteLength(note!.content, "utf8")).toBeLessThanOrEqual(MAX_MORNING_NOTE_BYTES);
-      expect(note!.content).not.toContain("Born từ khuôn");
+      expect(note === null, `morning note presence mismatch for ${slug}`).toBe(expected === null);
+      if (!note) continue;
+      withNote += 1;
+      expect(Buffer.byteLength(note.content, "utf8")).toBeLessThanOrEqual(MAX_MORNING_NOTE_BYTES);
+      expect(note.content).not.toContain("Born từ khuôn");
     }
+    expect(withNote, "corpus should contain at least one agent morning note").toBeGreaterThan(0);
     for (const nonMorningSlug of ["content-fleet-reviewer", "ops-fleet-reviewer"]) {
       const note = await loadAgentMorningNote({
         cwd: repoRoot,
