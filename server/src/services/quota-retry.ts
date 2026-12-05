@@ -123,6 +123,45 @@ export function planQuotaRetry(input: {
   };
 }
 
+/**
+ * GEM-3466: where a retry plan for this failed run must live.
+ *
+ * `agent_runtime_state.state_json.quotaRetry` is ONE slot per agent. When several
+ * ticket-bound runs of the same on-demand agent hit the quota wall in a row, each
+ * plan overwrote the previous one, so only the last ticket was retried (05/12:
+ * Gem Kỹ Sư 9 tickets → 1 retried, Gem Kỹ Sư 2 7 → 1 = 14 stranded tickets).
+ * A ticket-bound run therefore parks its own ticket (backlog + scheduledWakeAt —
+ * the same one-shot wake `pc.py update --scheduled-wake-at` uses), one plan per
+ * ticket. Timer runs on the evergreen heartbeat thread keep the agent slot.
+ */
+export function quotaRetryTarget(input: { issueId: string | null; heartbeatThread: boolean }): "issue" | "agent" {
+  return input.issueId && !input.heartbeatThread ? "issue" : "agent";
+}
+
+/**
+ * Retries already spent on a ticket = consecutive failures of the same retry family
+ * (quota / transient) immediately before this run, newest first. A ticket wake fired
+ * by the issue scheduler carries no `quotaRetryAttempt`, so the budget is derived from
+ * the run history instead; any success or other error resets the streak.
+ */
+export function countPriorRetryFailures(
+  recentRunsNewestFirst: ReadonlyArray<{ status: string | null; errorCode: string | null }>,
+  errorCode: string,
+): number {
+  const family = backoffFor(errorCode) === QUOTA_RETRY_BACKOFF_MIN ? QUOTA_RETRY_ERROR_CODES : TRANSIENT_RETRY_ERROR_CODES;
+  let streak = 0;
+  for (const run of recentRunsNewestFirst) {
+    if (run.status !== "failed" || !run.errorCode || !family.has(run.errorCode)) break;
+    streak += 1;
+  }
+  return streak;
+}
+
+/** True when `planQuotaRetry` may return a plan for this error code. */
+export function isRetryableErrorCode(errorCode: string | null | undefined): errorCode is string {
+  return Boolean(errorCode && backoffFor(errorCode));
+}
+
 /** Narrow an unknown `state_json.quotaRetry` value back to a plan (null if malformed). */
 export function readQuotaRetryPlan(value: unknown): QuotaRetryPlan | null {
   if (!value || typeof value !== "object") return null;

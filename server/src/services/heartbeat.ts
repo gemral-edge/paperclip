@@ -63,7 +63,8 @@ import { budgetService, type BudgetEnforcementScope } from "./budgets.js";
 import { secretService } from "./secrets.js";
 import { resolveDefaultAgentWorkspaceDir, resolveManagedProjectWorkspaceDir } from "../home-paths.js";
 import { summarizeHeartbeatRunResultJson } from "./heartbeat-run-summary.js";
-import { planQuotaRetry, readQuotaRetryPlan, type QuotaRetryPlan } from "./quota-retry.js";
+import { planQuotaRetry, quotaRetryTarget, readQuotaRetryPlan, type QuotaRetryPlan } from "./quota-retry.js";
+import { scheduleTicketRetry } from "./ticket-quota-retry.js";
 import {
   buildWorkspaceReadyComment,
   cleanupExecutionWorkspaceArtifacts,
@@ -2654,13 +2655,37 @@ export function heartbeatService(db: Db) {
       }
       if (outcome !== "failed") return null;
 
+      // Timer runs sit on the evergreen heartbeat thread — let the retry re-derive it.
+      const target = quotaRetryTarget({ issueId: input.issueId, heartbeatThread: context.heartbeatThread === true });
+      if (target === "issue" && input.issueId) {
+        // GEM-3466: one plan per ticket (backlog + scheduledWakeAt), never the shared agent slot.
+        const { plan: ticketPlan, parked } = await scheduleTicketRetry(db, {
+          run,
+          agentId: agent.id,
+          issueId: input.issueId,
+          errorCode: adapterResult.errorCode,
+          errorMeta: adapterResult.errorMeta ?? null,
+          contextAttempts: asNumber(context.quotaRetryAttempt, 0),
+        });
+        if (!ticketPlan) return null;
+        await appendRunEvent(run, input.nextSeq(), {
+          eventType: "lifecycle",
+          stream: "system",
+          level: "warn",
+          message: parked
+            ? `Retryable failure (${ticketPlan.errorCode}) — ticket parked, retry ${ticketPlan.attempt} scheduled at ${ticketPlan.retryAt}`
+            : `Retryable failure (${ticketPlan.errorCode}) — ticket not parked (closed, reassigned or picked up by another run)`,
+          payload: { ...ticketPlan, target: "issue", parked } as unknown as Record<string, unknown>,
+        });
+        return parked ? ticketPlan : null;
+      }
+
       const plan = planQuotaRetry({
         errorCode: adapterResult.errorCode,
         errorMeta: adapterResult.errorMeta ?? null,
         priorAttempts: asNumber(context.quotaRetryAttempt, 0),
         runId: run.id,
-        // Timer runs sit on the evergreen heartbeat thread — let the retry re-derive it.
-        issueId: context.heartbeatThread === true ? null : input.issueId,
+        issueId: null,
         fromTimer: run.invocationSource === "timer",
         now: new Date(),
       });
