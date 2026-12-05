@@ -68,3 +68,45 @@ describe("heavy read debt stays paid", () => {
     expect(active).toContain("heartbeat.getLiveRun(");
   });
 });
+
+// GEM-3450: IssueDetail polls GET /issues/:id/runs every 5s (runsForIssue).
+describe("issue runs poll stays light", () => {
+  const activity = read("../services/activity.ts");
+  const runsForIssue = between(activity, "    runsForIssue: (", "\n    issuesForRun:");
+  const keyList = (name: string) =>
+    [...between(activity, `const ${name} = [`, "] as const;").matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+
+  it("ships only the cost-summary keys of usage_json/result_json", () => {
+    expect(runsForIssue).toMatch(/usageJson: runUsageSummarySql/);
+    expect(runsForIssue).toMatch(/resultJson: runResultSummarySql/);
+    expect(runsForIssue).not.toMatch(/heartbeatRuns\.(usageJson|resultJson)\b/);
+  });
+
+  it("projection keeps every key the IssueDetail cost summary reads", () => {
+    const issueDetail = read("../../../ui/src/pages/IssueDetail.tsx");
+    const costBlock = between(issueDetail, "const issueCostSummary = useMemo(", "}, [linkedRuns]);");
+    const usageRead = [...costBlock.matchAll(/usageNumber\(\s*usage,([^)]*)\)/g)].flatMap((m) =>
+      [...m[1].matchAll(/"([^"]+)"/g)].map((k) => k[1]),
+    );
+    const utils = read("../../../ui/src/lib/utils.ts");
+    const costLoop = between(utils, "function readRunCostUsd(", "\n}").match(/for \(const key of \[([^\]]*)\]/);
+    const costKeys = [...(costLoop?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    expect(usageRead.length).toBeGreaterThanOrEqual(7);
+    expect(costKeys.length).toBeGreaterThanOrEqual(3);
+    const usageKeys = keyList("RUN_USAGE_SUMMARY_KEYS");
+    const resultKeys = keyList("RUN_RESULT_SUMMARY_KEYS");
+    for (const key of [...usageRead, ...costKeys, "billingType"]) expect(usageKeys).toContain(key);
+    for (const key of [...costKeys, "billingType"]) expect(resultKeys).toContain(key);
+  });
+
+  it("finds runs through indexed branches, not an OR over every company run", () => {
+    expect(runsForIssue).not.toMatch(/\bor\(/);
+    expect(runsForIssue).toMatch(/hr\.context_snapshot ->> 'issueId' = /);
+    expect(runsForIssue).toMatch(/\bunion\b/);
+    const migration = read("../../../packages/db/src/migrations/0053_heartbeat_runs_context_issue_idx.sql");
+    expect(migration).toMatch(/\("company_id", \(\("context_snapshot" ->> 'issueId'\)\)\)/);
+    expect(read("../../../packages/db/src/migrations/meta/_journal.json")).toContain(
+      '"0053_heartbeat_runs_context_issue_idx"',
+    );
+  });
+});

@@ -1,0 +1,11 @@
+-- GEM-3450: GET /api/issues/:id/runs (activityService.runsForIssue, IssueDetail polls every 5s) looks
+-- runs up by `context_snapshot ->> 'issueId'`. No index covered that expression, so the old
+-- `context ->> issueId OR exists(activity_log ...)` filter walked every run of the company through
+-- heartbeat_runs_company_created_idx: measured 05/12 on 13,620 rows, 30,569 shared buffers, 78-150 ms
+-- per poll for a 414-run issue. With this index and the id-set rewrite: 6,940 buffers, 33 ms, same rows.
+-- The query must keep the exact expression `context_snapshot ->> 'issueId'` to match.
+--
+-- Already created on production 05/12 with CREATE INDEX CONCURRENTLY (no write lock); IF NOT EXISTS
+-- makes this a no-op there. Not CONCURRENTLY here: the paperclip migration runner wraps statements in
+-- a transaction (see 0051), and fresh installs have small tables.
+CREATE INDEX IF NOT EXISTS "heartbeat_runs_company_context_issue_idx" ON "heartbeat_runs" ("company_id", (("context_snapshot" ->> 'issueId')));

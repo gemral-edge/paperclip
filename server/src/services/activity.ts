@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { activityLog, heartbeatRuns, issues } from "@paperclipai/db";
 
@@ -23,6 +23,38 @@ const DEFAULT_FEED_LIMIT = 500;
 const SCOPE_ENTITY_TYPES: Record<NonNullable<ActivityFilters["scope"]>, string[]> = {
   timetable: ["timetable_note", "timetable_manual_row"],
 };
+
+// GEM-3450: IssueDetail polls GET /issues/:id/runs every 5s. The UI only sums tokens and cost from
+// usage_json/result_json, yet the full objects (~8KB/run, 3.3MB for a 414-run issue) were shipped per
+// poll. Keep only the keys IssueDetail's issueCostSummary reads, cut in SQL (trimming after the rows
+// arrive saves no pooler egress). Add a key here if the cost summary starts reading a new one.
+const RUN_USAGE_SUMMARY_KEYS = [
+  "inputTokens",
+  "input_tokens",
+  "outputTokens",
+  "output_tokens",
+  "cachedInputTokens",
+  "cached_input_tokens",
+  "cache_read_input_tokens",
+  "costUsd",
+  "cost_usd",
+  "total_cost_usd",
+  "billingType",
+] as const;
+const RUN_RESULT_SUMMARY_KEYS = ["billingType", "costUsd", "cost_usd", "total_cost_usd"] as const;
+
+function pickJsonKeysSql(
+  column: typeof heartbeatRuns.usageJson | typeof heartbeatRuns.resultJson,
+  keys: readonly string[],
+) {
+  return sql`case when jsonb_typeof(${column}) = 'object' then jsonb_strip_nulls(jsonb_build_object(${sql.join(
+    keys.map((key) => sql`${sql.raw(`'${key}'`)}, ${column} -> ${sql.raw(`'${key}'`)}`),
+    sql`, `,
+  )})) end`.mapWith(column) as SQL<Record<string, unknown> | null>;
+}
+
+const runUsageSummarySql = pickJsonKeysSql(heartbeatRuns.usageJson, RUN_USAGE_SUMMARY_KEYS);
+const runResultSummarySql = pickJsonKeysSql(heartbeatRuns.resultJson, RUN_RESULT_SUMMARY_KEYS);
 
 export function activityService(db: Db) {
   const issueIdAsText = sql<string>`${issues.id}::text`;
@@ -92,24 +124,31 @@ export function activityService(db: Db) {
           finishedAt: heartbeatRuns.finishedAt,
           createdAt: heartbeatRuns.createdAt,
           invocationSource: heartbeatRuns.invocationSource,
-          usageJson: heartbeatRuns.usageJson,
-          resultJson: heartbeatRuns.resultJson,
+          usageJson: runUsageSummarySql,
+          resultJson: runResultSummarySql,
         })
         .from(heartbeatRuns)
         .where(
           and(
             eq(heartbeatRuns.companyId, companyId),
-            or(
-              sql`${heartbeatRuns.contextSnapshot} ->> 'issueId' = ${issueId}`,
-              sql`exists (
-                select 1
-                from ${activityLog}
-                where ${activityLog.companyId} = ${companyId}
-                  and ${activityLog.entityType} = 'issue'
-                  and ${activityLog.entityId} = ${issueId}
-                  and ${activityLog.runId} = ${heartbeatRuns.id}
-              )`,
-            ),
+            // GEM-3450: `context ->> issueId OR exists(activity)` cannot use any index, so every poll
+            // walked all company runs (13.6k rows, ~30k buffers). Build the run-id set from two
+            // indexed branches instead: heartbeat_runs_company_context_issue_idx (migration 0053)
+            // and activity_log_entity_type_id_idx. The expression must stay `context_snapshot ->> 'issueId'`
+            // to match the index.
+            sql`${heartbeatRuns.id} in (
+              select hr.id
+              from ${heartbeatRuns} hr
+              where hr.company_id = ${companyId}
+                and hr.context_snapshot ->> 'issueId' = ${issueId}
+              union
+              select a.run_id
+              from ${activityLog} a
+              where a.company_id = ${companyId}
+                and a.entity_type = 'issue'
+                and a.entity_id = ${issueId}
+                and a.run_id is not null
+            )`,
           ),
         )
         .orderBy(desc(heartbeatRuns.createdAt)),
