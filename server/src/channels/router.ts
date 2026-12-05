@@ -2807,6 +2807,8 @@ const ESCALATION_REASON_WHITELIST = new Set([
   'compliance_request',
   'ceo_request',
   'agent_output_corrupted',
+  // chị Jennie 05/12: khách hỏi hợp tác/nhãn hàng qua DM → ghi phiếu + ping chị, KHÔNG khoá bot (consumer.ts).
+  'collab_lead',
 ]);
 
 /**

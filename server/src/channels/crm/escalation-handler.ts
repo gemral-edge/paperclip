@@ -13,6 +13,17 @@
 import { supabase } from '../zalo-personal/supabase.js';
 import { describeCustomerMessage, parseCustomerMessage } from './escalation-text.js';
 
+/**
+ * Lý do escalate KHÔNG khoá bot (chị Jennie 05/12): `collab_lead` = khách hỏi hợp tác/nhãn hàng qua DM.
+ * Chỉ cần ghi phiếu + ping chị; khách vẫn được bot trả lời tiếp (đã được mời điền form hợp tác).
+ */
+export function escalationReasonOverrides(reason: string): Pick<EscalationContext, 'noPause' | 'statusLine'> {
+  if (reason === 'collab_lead') {
+    return { noPause: true, statusLine: 'Bot vẫn trả lời tiếp, đã mời khách điền form hợp tác trên web Jennie.' };
+  }
+  return {};
+}
+
 export interface EscalationContext {
   agentSlug: string;
   sessionKey: string;

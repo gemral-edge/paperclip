@@ -17,7 +17,7 @@ import { supabase } from './zalo-personal/supabase.js';
 import { CustomerResolver } from './crm/customer-resolver.js';
 import { ContextBuilder } from './crm/context-builder.js';
 import { AISummarizer } from './crm/ai-summarizer.js';
-import { autoResolveNoReplyTickets, handleEscalation, isSessionPaused, type EscalationContext } from './crm/escalation-handler.js';
+import { autoResolveNoReplyTickets, escalationReasonOverrides, handleEscalation, isSessionPaused, type EscalationContext } from './crm/escalation-handler.js';
 import { persistPurchaseStage, type PurchaseStage } from './crm/purchase-stage-handler.js';
 import { buildHumanReplyBlock } from './human-reply-block.js';
 import { extractEntitiesAsync } from './kg-extractor.js';
@@ -1286,6 +1286,7 @@ async function processResolved(
         | undefined;
       if (escalation) {
         const escalationCtx: EscalationContext = {
+          ...escalationReasonOverrides(escalation.reason),
           agentSlug,
           sessionKey,
           channelName: merged.channel,
