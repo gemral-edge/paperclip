@@ -47,6 +47,8 @@ export function Approvals() {
     onSuccess: (_approval, id) => {
       setActionError(null);
       queryClient.invalidateQueries({ queryKey: queryKeys.approvals.list(selectedCompanyId!) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.approvals.detail(id) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.sidebarBadges(selectedCompanyId!) });
       navigate(`/approvals/${id}?resolved=approved`);
     },
     onError: (err) => {
@@ -56,9 +58,11 @@ export function Approvals() {
 
   const rejectMutation = useMutation({
     mutationFn: (id: string) => approvalsApi.reject(id),
-    onSuccess: () => {
+    onSuccess: (_approval, id) => {
       setActionError(null);
       queryClient.invalidateQueries({ queryKey: queryKeys.approvals.list(selectedCompanyId!) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.approvals.detail(id) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.sidebarBadges(selectedCompanyId!) });
     },
     onError: (err) => {
       setActionError(err instanceof Error ? err.message : "Failed to reject");
@@ -84,7 +88,7 @@ export function Approvals() {
   }
 
   return (
-    <div className="space-y-4">
+    <div role="region" aria-label="Approvals" className="space-y-4">
       <div className="flex items-center justify-between">
         <Tabs value={statusFilter} onValueChange={(v) => navigate(`/approvals/${v}`)}>
           <PageTabBar
@@ -93,7 +97,7 @@ export function Approvals() {
             items={[
               { value: "pending", label: <>Pending{pendingCount > 0 && (
                 <span className={cn(
-                  "ml-1.5 rounded-full px-1.5 py-0.5 text-[10px] font-medium",
+                  "ml-1.5 rounded-full px-1.5 py-0.5 text-[10px] font-medium tabular-nums",
                   "bg-yellow-500/20 text-yellow-500"
                 )}>
                   {pendingCount}
@@ -120,16 +124,16 @@ export function Approvals() {
             type="button"
             aria-label="Dismiss error"
             onClick={() => setActionError(null)}
-            className="rounded p-1 hover:bg-destructive/10"
+            className="inline-flex min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 items-center justify-center rounded p-1 hover:bg-destructive/10"
           >
-            <X className="h-3.5 w-3.5" />
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>
       )}
 
       {filtered.length === 0 && (
         <div className="flex flex-col items-center justify-center py-16 text-center">
-          <ShieldCheck className="h-8 w-8 text-muted-foreground/30 mb-3" />
+          <ShieldCheck className="h-8 w-8 text-muted-foreground/30 mb-3" aria-hidden="true" />
           <p className="text-sm text-muted-foreground">
             {statusFilter === "pending" ? "No pending approvals." : "No approvals yet."}
           </p>

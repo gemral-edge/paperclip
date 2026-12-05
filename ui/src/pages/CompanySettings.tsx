@@ -257,7 +257,7 @@ export function CompanySettings() {
   return (
     <div className="max-w-2xl space-y-6">
       <div className="flex items-center gap-2">
-        <Settings className="h-5 w-5 text-muted-foreground" />
+        <Settings className="h-5 w-5 text-muted-foreground" aria-hidden="true" />
         <h1 className="text-lg font-semibold">Company Settings</h1>
       </div>
 
@@ -269,7 +269,7 @@ export function CompanySettings() {
         <div className="space-y-3 rounded-md border border-border px-4 py-4">
           <Field label="Company name" hint="The display name for your company.">
             <input
-              className="w-full rounded-md border border-border bg-transparent px-2.5 py-1.5 text-sm outline-none"
+              className="w-full rounded-md border border-border bg-transparent px-2.5 py-1.5 text-base sm:text-sm outline-none"
               type="text"
               value={companyName}
               onChange={(e) => setCompanyName(e.target.value)}
@@ -280,7 +280,7 @@ export function CompanySettings() {
             hint="Optional description shown in the company profile."
           >
             <input
-              className="w-full rounded-md border border-border bg-transparent px-2.5 py-1.5 text-sm outline-none"
+              className="w-full rounded-md border border-border bg-transparent px-2.5 py-1.5 text-base sm:text-sm outline-none"
               type="text"
               value={description}
               placeholder="Optional company description"
@@ -372,7 +372,7 @@ export function CompanySettings() {
                       }
                     }}
                     placeholder="Auto"
-                    className="w-28 rounded-md border border-border bg-transparent px-2.5 py-1.5 text-sm font-mono outline-none"
+                    className="w-28 rounded-md border border-border bg-transparent px-2.5 py-1.5 text-base sm:text-sm font-mono outline-none"
                   />
                   {brandColor && (
                     <Button
@@ -478,10 +478,12 @@ export function CompanySettings() {
                 </div>
                 {snippetCopied && (
                   <span
+                    role="status"
+                    aria-live="polite"
                     key={snippetCopyDelightId}
-                    className="flex items-center gap-1 text-xs text-green-600 animate-pulse"
+                    className="flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400 animate-pulse"
                   >
-                    <Check className="h-3 w-3" />
+                    <Check className="h-3 w-3" aria-hidden="true" />
                     Copied
                   </span>
                 )}
@@ -490,7 +492,7 @@ export function CompanySettings() {
                 <textarea
                   aria-label="OpenClaw Invite Prompt"
                   data-testid="company-settings-invites-snippet-textarea"
-                  className="h-[28rem] w-full rounded-md border border-border bg-background px-2 py-1.5 font-mono text-xs outline-none"
+                  className="h-[28rem] w-full rounded-md border border-border bg-background px-2 py-1.5 font-mono text-base sm:text-xs outline-none"
                   value={inviteSnippet}
                   readOnly
                 />
