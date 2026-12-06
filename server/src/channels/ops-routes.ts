@@ -55,6 +55,42 @@ const router = Router();
 const PAPERCLIP_ROOT = path.resolve(process.cwd(), '..');
 const CPS_ROOT = 'C:/Users/Jennie Chu/Desktop/Projects/crypto-pattern-scanner';
 const CC_CWD = 'D:/Claude Projects/App Content Jennie/gem-content-center';
+const DEFAULT_PAPERCLIP_PORT = '3100';
+const SAFE_PLAN_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
+export function getPaperclipPort(env: NodeJS.ProcessEnv = process.env): string {
+  const raw = env.PAPERCLIP_LISTEN_PORT || env.PORT || DEFAULT_PAPERCLIP_PORT;
+  const trimmed = String(raw).trim();
+  return /^\d+$/.test(trimmed) ? trimmed : DEFAULT_PAPERCLIP_PORT;
+}
+
+export function getPaperclipLocalBaseUrl(
+  host: '127.0.0.1' | 'localhost' = '127.0.0.1',
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  return `http://${host}:${getPaperclipPort(env)}`;
+}
+
+export function buildPlannerDelegateCeoTask(
+  planId: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const baseUrl = getPaperclipLocalBaseUrl('localhost', env);
+  const payload = JSON.stringify({ plan_id: planId });
+  return [
+    `Plan ID: ${planId} đã được Board duyệt chủ đề.`,
+    ``,
+    `Nhiệm vụ (CHỈ TRIGGER SCRIPTS — KHÔNG TỰ VIẾT CONTENT):`,
+    `1. Gọi POST ${baseUrl}/api/ops/content-pipeline/planner/generate với body ${payload}`,
+    `2. Chạy: cd "D:/Claude Projects/App Content Jennie/gem-content-center" && PYTHONUTF8=1 python scripts/batch_processor.py batch`,
+    `3. Poll GET ${baseUrl}/api/ops/content-pipeline/planner/progress?plan_id=${encodeURIComponent(planId)} cho đến khi generating=0`,
+    `4. Gọi POST ${baseUrl}/api/ops/content-pipeline/planner/bulk-approve với body ${payload}`,
+    `5. Chạy: cd "D:/Claude Projects/App Content Jennie/gem-content-center/scripts" && python schedule_meta_business_suite.py --weeks 2`,
+    `6. Báo cáo kết quả qua Telegram`,
+    ``,
+    `⚠️ KHÔNG TỰ VIẾT NỘI DUNG. batch_processor.py batch đọc 28+ knowledge files và generate content.`,
+  ].join('\n');
+}
 
 // Phase 1: CC Supabase removed — batch_processor now writes directly to Main Supabase
 
@@ -107,13 +143,13 @@ async function handlePublishInsert(row: any) {
 
   try {
     if (tt === 'immediate') {
-      const r = await fetch(`http://127.0.0.1:${process.env.PORT || 3100}/api/ops/content-pipeline/scripts/${sid}/publish-now`, {
+      const r = await fetch(`${getPaperclipLocalBaseUrl('127.0.0.1')}/api/ops/content-pipeline/scripts/${sid}/publish-now`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
       });
       console.log(`[PublishRealtime] publish-now(${sid}) → ${r.status}`);
     } else if (tt === 'threshold') {
       const body = row.channel_target ? JSON.stringify({ channel_target: row.channel_target }) : '{}';
-      const r = await fetch(`http://127.0.0.1:${process.env.PORT || 3100}/api/ops/content-pipeline/publish-batch`, {
+      const r = await fetch(`${getPaperclipLocalBaseUrl('127.0.0.1')}/api/ops/content-pipeline/publish-batch`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
       });
       console.log(`[PublishRealtime] publish-batch → ${r.status}`);
@@ -789,15 +825,24 @@ router.get('/content-pipeline/chain-status', (_req, res) => {
 
 // Agents list for pipeline delegation
 router.get('/content-pipeline/agents', async (_req, res) => {
+  const url = `${getPaperclipLocalBaseUrl('127.0.0.1')}/api/channels/agent-configs`;
   try {
     // Use agent-configs which has slug + display_name
-    const configRes = await fetch('http://127.0.0.1:3101/api/channels/agent-configs');
-    const allAgents = configRes.ok ? await configRes.json() : [];
+    const configRes = await fetch(url);
+    if (!configRes.ok) {
+      console.error(`[Ops] /content-pipeline/agents upstream ${url} returned HTTP ${configRes.status}`);
+      return res.json({ agents: [] });
+    }
+    const parsed = await configRes.json();
+    const allAgents = Array.isArray(parsed) ? parsed : [];
     const pipelineSlugs = ['ceo', 'content-strategist', 'social-media-manager', 'designer',
        'email-crm-manager', 'community-engagement', 'data-analyst'];
-    const pipelineAgents = (allAgents as any[]).filter(a => pipelineSlugs.includes(a.slug));
+    const pipelineAgents = allAgents.filter((a: any) => pipelineSlugs.includes(a?.slug));
     res.json({ agents: pipelineAgents });
-  } catch { res.json({ agents: [] }); }
+  } catch (err: any) {
+    console.error(`[Ops] /content-pipeline/agents fetch ${url} failed:`, err?.message || err);
+    res.json({ agents: [] });
+  }
 });
 
 // Delegate task to agent
@@ -1657,27 +1702,18 @@ router.post('/content-pipeline/planner/import', async (req, res) => {
 
 // POST /content-pipeline/planner/delegate-ceo (SSE stream)
 router.post('/content-pipeline/planner/delegate-ceo', async (req, res) => {
-  const { plan_id } = req.body;
+  const { plan_id } = req.body ?? {};
   if (!plan_id) return res.status(400).json({ error: 'Thiếu plan_id' });
+  if (typeof plan_id !== 'string' || !SAFE_PLAN_ID_RE.test(plan_id)) {
+    return res.status(400).json({ error: 'plan_id không hợp lệ' });
+  }
 
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders();
 
-  const task = [
-    `Plan ID: ${plan_id} đã được Board duyệt chủ đề.`,
-    ``,
-    `Nhiệm vụ (CHỈ TRIGGER SCRIPTS — KHÔNG TỰ VIẾT CONTENT):`,
-    `1. Gọi POST http://localhost:3101/api/ops/content-pipeline/planner/generate với body {"plan_id":"${plan_id}"}`,
-    `2. Chạy: cd "D:/Claude Projects/App Content Jennie/gem-content-center" && PYTHONUTF8=1 python scripts/batch_processor.py batch`,
-    `3. Poll GET http://localhost:3101/api/ops/content-pipeline/planner/progress?plan_id=${plan_id} cho đến khi generating=0`,
-    `4. Gọi POST http://localhost:3101/api/ops/content-pipeline/planner/bulk-approve với body {"plan_id":"${plan_id}"}`,
-    `5. Chạy: cd "D:/Claude Projects/App Content Jennie/gem-content-center/scripts" && python schedule_meta_business_suite.py --weeks 2`,
-    `6. Báo cáo kết quả qua Telegram`,
-    ``,
-    `⚠️ KHÔNG TỰ VIẾT NỘI DUNG. batch_processor.py batch đọc 28+ knowledge files và generate content.`,
-  ].join('\n');
+  const task = buildPlannerDelegateCeoTask(plan_id);
 
   const send = (obj: Record<string, unknown>) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
 
