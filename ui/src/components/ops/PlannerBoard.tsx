@@ -1,7 +1,7 @@
 // PlannerBoard — Content Planner với drag & drop (dnd-kit)
 // Phase 5: 14 ngày × 3 time slots × 3 accounts = 126 ô
 
-import { useState, useCallback, useRef } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -22,10 +22,94 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { useToast } from "@/context/ToastContext";
 import { copyToClipboard } from "@/lib/clipboard";
-import { readJsonOrThrow } from "@/lib/readJsonOrThrow";
+import { fetchOk, readJsonOrThrow } from "@/lib/readJsonOrThrow";
 
 import { useConfirm } from "@/components/ConfirmDialog";
-import { fetchOk } from "@/lib/readJsonOrThrow";
+
+export const SCHEDULE_ALL_EXECUTE_URL = "/api/ops/content-pipeline/execute/schedule_all";
+
+type SseCallbacks = {
+  onLine: (line: string) => void;
+  onExit?: (code: number | null) => void;
+  onError?: (message: string) => void;
+};
+
+async function streamSsePost(
+  url: string,
+  body: Record<string, unknown>,
+  callbacks: SseCallbacks,
+  opts: { signal?: AbortSignal; fallbackError: string },
+): Promise<{ exitCode: number | null }> {
+  const res = await fetchOk(
+    url,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: opts.signal,
+    },
+    opts.fallbackError,
+  );
+  const reader = res.body?.getReader();
+  let exitCode: number | null = null;
+  if (!reader) return { exitCode };
+
+  const dec = new TextDecoder();
+  let buffer = "";
+
+  const handleChunkText = (chunkText: string) => {
+    buffer += chunkText;
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const rawLine of lines) {
+      const line = rawLine.trimEnd();
+      if (!line.startsWith("data: ")) continue;
+      try {
+        const obj = JSON.parse(line.slice(6));
+        if (obj.type === "start") {
+          callbacks.onLine(`Bắt đầu chạy ${obj.script || "script"}...`);
+        } else if (obj.type === "stdout" || obj.type === "stderr" || typeof obj.text === "string") {
+          const text = String(obj.text ?? "").trimEnd();
+          if (text) callbacks.onLine(text);
+        } else if (obj.type === "exit") {
+          exitCode = typeof obj.code === "number" ? obj.code : null;
+          callbacks.onExit?.(exitCode);
+        } else if (obj.type === "error" || obj.type === "timeout") {
+          callbacks.onError?.(String(obj.message || "Lỗi chạy script"));
+        }
+      } catch {
+        /* skip non-json SSE line */
+      }
+    }
+  };
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) {
+      handleChunkText(dec.decode());
+      if (buffer.trim()) handleChunkText("\n");
+      break;
+    }
+    if (value) handleChunkText(dec.decode(value, { stream: true }));
+  }
+
+  return { exitCode };
+}
+
+export async function runPipelineExecuteScript(
+  scriptKey: string,
+  callbacks: SseCallbacks,
+  opts?: { signal?: AbortSignal; body?: Record<string, unknown> },
+): Promise<{ exitCode: number | null }> {
+  const url =
+    scriptKey === "schedule_all"
+      ? SCHEDULE_ALL_EXECUTE_URL
+      : `/api/ops/content-pipeline/execute/${encodeURIComponent(scriptKey)}`;
+  return streamSsePost(url, opts?.body ?? {}, callbacks, {
+    signal: opts?.signal,
+    fallbackError: `Lỗi chạy ${scriptKey}`,
+  });
+}
 // ─── Constants ────────────────────────────────────────────────────
 const ACCOUNTS = [
   { key: "profile_jennie", label: "👤 Profile Jennie", voice: "jennie",
@@ -420,49 +504,152 @@ function DelegateModal({ planId, onClose }: { planId: string; onClose: () => voi
   const [lines, setLines] = useState(["Đang khởi động CEO Agent..."]);
   const [done, setDone] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const qc = useQueryClient();
 
-  const run = useCallback(async () => {
-    try {
-      const res = await fetchOk("/api/ops/content-pipeline/planner/delegate-ceo", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ plan_id: planId }),
-      }, "Lỗi delegate CEO");
-      const reader = res.body?.getReader();
-      if (!reader) return;
-      const dec = new TextDecoder();
-      while (true) {
-        const { value, done: d } = await reader.read();
-        if (d) break;
-        for (const line of dec.decode(value).split("\n")) {
-          if (!line.startsWith("data: ")) continue;
-          try {
-            const obj = JSON.parse(line.slice(6));
-            if (obj.text) setLines(p => [...p, obj.text.trimEnd()]);
-            if (obj.type === "exit" || obj.type === "error") setDone(true);
-          } catch { /* skip */ }
+  useEffect(() => {
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const appendLine = (text: string) => {
+      setLines(p => [...p, text]);
+      if (ref.current) ref.current.scrollTop = ref.current.scrollHeight;
+    };
+
+    void (async () => {
+      try {
+        await streamSsePost(
+          "/api/ops/content-pipeline/planner/delegate-ceo",
+          { plan_id: planId },
+          {
+            onLine: appendLine,
+            onExit: () => setDone(true),
+            onError: (msg) => {
+              appendLine(`Lỗi: ${msg}`);
+              setDone(true);
+            },
+          },
+          { signal: controller.signal, fallbackError: "Lỗi delegate CEO" },
+        );
+      } catch (e: any) {
+        if (e?.name === "AbortError") return;
+        appendLine(`Lỗi: ${e?.message || "Lỗi kết nối"}`);
+      } finally {
+        if (!controller.signal.aborted) {
+          setDone(true);
+          qc.invalidateQueries({ queryKey: ["planner"] });
         }
-        if (ref.current) ref.current.scrollTop = ref.current.scrollHeight;
       }
-    } catch (e: any) {
-      setLines(p => [...p, `Lỗi: ${e.message}`]);
-    }
-    setDone(true);
-    qc.invalidateQueries({ queryKey: ["planner"] });
+    })();
+
+    return () => {
+      controller.abort();
+    };
   }, [planId, qc]);
 
-  // auto-run on mount
-  useState(() => { run(); });
+  const handleClose = () => {
+    abortRef.current?.abort();
+    onClose();
+  };
 
   return (
     <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
       <div className="bg-background border rounded-xl w-full max-w-2xl shadow-xl flex flex-col" style={{ maxHeight: "80vh" }}>
         <div className="flex items-center justify-between px-4 py-3 border-b">
           <div className="flex items-center gap-2 text-sm font-semibold">
-            <Bot size={16} className={done ? "text-emerald-500" : "text-amber-500 animate-pulse"} />
+            <Bot size={16} className={done ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400 animate-pulse"} />
             CEO Agent — Full Auto Pipeline
           </div>
-          {done && <Button size="sm" variant="ghost" onClick={onClose}><X size={14} /></Button>}
+          {done && <Button size="sm" variant="ghost" onClick={handleClose}><X size={14} /></Button>}
+        </div>
+        <div ref={ref} className="flex-1 overflow-y-auto p-4 font-mono text-xs space-y-0.5 bg-muted/20">
+          {lines.map((l, i) => <div key={i} className="whitespace-pre-wrap leading-relaxed">{l || "\u00A0"}</div>)}
+        </div>
+        {!done && (
+          <div className="px-4 py-2 border-t text-[10px] text-muted-foreground flex items-center gap-1.5">
+            <Loader2 size={10} className="animate-spin" /> Đang chạy...
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ─── Schedule MBS SSE Modal ────────────────────────────────────────
+function ScheduleMbsModal({ onClose }: { onClose: () => void }) {
+  const [lines, setLines] = useState(["Đang khởi chạy Lên Lịch Meta Business Suite..."]);
+  const [done, setDone] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const { pushToast } = useToast();
+  const qc = useQueryClient();
+
+  useEffect(() => {
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const appendLine = (text: string) => {
+      setLines(p => [...p, text]);
+      if (ref.current) ref.current.scrollTop = ref.current.scrollHeight;
+    };
+
+    void (async () => {
+      try {
+        await runPipelineExecuteScript(
+          "schedule_all",
+          {
+            onLine: appendLine,
+            onExit: (code) => {
+              const ok = code === 0;
+              if (!ok) setFailed(true);
+              appendLine(ok ? "✅ Lên lịch Meta Business Suite hoàn tất (exit 0)" : `❌ Lên lịch MBS lỗi (exit ${code ?? "unknown"})`);
+              pushToast({
+                title: ok ? "Lên lịch Meta Business Suite hoàn tất" : `Lên lịch MBS lỗi (exit ${code ?? "unknown"})`,
+                tone: ok ? "success" : "error",
+              });
+            },
+            onError: (msg) => {
+              setFailed(true);
+              appendLine(`Lỗi: ${msg}`);
+              pushToast({ title: msg, tone: "error" });
+            },
+          },
+          { signal: controller.signal },
+        );
+      } catch (e: any) {
+        if (e?.name === "AbortError") return;
+        const msg = e?.message || "Lỗi kết nối";
+        setFailed(true);
+        appendLine(`Lỗi: ${msg}`);
+        pushToast({ title: msg, tone: "error" });
+      } finally {
+        if (!controller.signal.aborted) {
+          setDone(true);
+          qc.invalidateQueries({ queryKey: ["planner"] });
+        }
+      }
+    })();
+
+    return () => {
+      controller.abort();
+    };
+  }, [pushToast, qc]);
+
+  const handleClose = () => {
+    abortRef.current?.abort();
+    onClose();
+  };
+
+  return (
+    <div role="dialog" aria-modal="true" aria-label="Lên Lịch Meta Business Suite" className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+      <div className="bg-background border rounded-xl w-full max-w-2xl shadow-xl flex flex-col" style={{ maxHeight: "80vh" }}>
+        <div className="flex items-center justify-between px-4 py-3 border-b">
+          <div className="flex items-center gap-2 text-sm font-semibold">
+            <Rocket size={16} className={done ? (failed ? "text-red-600 dark:text-red-400" : "text-emerald-600 dark:text-emerald-400") : "text-amber-600 dark:text-amber-400 animate-pulse"} />
+            Lên Lịch Meta Business Suite
+          </div>
+          <Button size="sm" variant="ghost" onClick={handleClose} aria-label={done ? "Đóng" : "Huỷ"}>
+            <X size={14} />
+          </Button>
         </div>
         <div ref={ref} className="flex-1 overflow-y-auto p-4 font-mono text-xs space-y-0.5 bg-muted/20">
           {lines.map((l, i) => <div key={i} className="whitespace-pre-wrap leading-relaxed">{l || "\u00A0"}</div>)}
@@ -489,6 +676,7 @@ export function PlannerBoard() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [activeScript, setActiveScript] = useState<any | null>(null);
   const [showDelegate, setShowDelegate] = useState(false);
+  const [showScheduleMbs, setShowScheduleMbs] = useState(false);
 
   const monday = getMonday(weekOffset);
   const weekDates = genRange(monday, 7);
@@ -567,9 +755,7 @@ export function PlannerBoard() {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ planner_script_id: planId }),
       });
-      const d = await res.json();
-      if (!res.ok) throw new Error(d.error || "Lỗi");
-      return d;
+      return readJsonOrThrow(res, "Lỗi parse");
     },
     onSuccess: (d) => { pushToast({ title: d.message, tone: "success" }); invalidate(); },
     onError: (e: any) => pushToast({ title: `Lỗi parse: ${e.message}`, tone: "error" }),
@@ -582,9 +768,7 @@ export function PlannerBoard() {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      const d = await res.json();
-      if (!res.ok) throw new Error(d.error || "Lỗi");
-      return d;
+      return readJsonOrThrow(res, "Lỗi generate");
     },
     onSuccess: (d) => { pushToast({ title: d.message, tone: "success" }); invalidate(); },
     onError: (e: any) => pushToast({ title: `Lỗi generate: ${e.message}`, tone: "error" }),
@@ -597,9 +781,7 @@ export function PlannerBoard() {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      const d = await res.json();
-      if (!res.ok) throw new Error(d.error || "Lỗi");
-      return d;
+      return readJsonOrThrow(res, "Lỗi approve");
     },
     onSuccess: (d) => { pushToast({ title: d.message, tone: "success" }); invalidate(); },
     onError: (e: any) => pushToast({ title: `Lỗi approve: ${e.message}`, tone: "error" }),
@@ -611,9 +793,7 @@ export function PlannerBoard() {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ script_ids: scriptIds }),
       });
-      const d = await res.json();
-      if (!res.ok) throw new Error(d.error || "Lỗi");
-      return d;
+      return readJsonOrThrow(res, "Lỗi xoá");
     },
     onSuccess: (d) => { pushToast({ title: `Đã xoá ${d.deleted} bài`, tone: "success" }); clearSelection(); invalidate(); },
     onError: (e: any) => pushToast({ title: `Lỗi xoá: ${e.message}`, tone: "error" }),
@@ -625,9 +805,7 @@ export function PlannerBoard() {
         method: "PUT", headers: { "Content-Type": "application/json" },
         body: JSON.stringify(fields),
       });
-      const d = await res.json();
-      if (!res.ok) throw new Error(d.error || "Lỗi");
-      return d;
+      return readJsonOrThrow(res, "Lỗi cập nhật");
     },
     onSuccess: () => { pushToast({ title: "Đã cập nhật", tone: "success" }); invalidate(); },
     onError: (e: any) => pushToast({ title: `Lỗi cập nhật: ${e.message}`, tone: "error" }),
@@ -728,10 +906,10 @@ export function PlannerBoard() {
             <span className="ml-1">{selectedIds.size > 0 ? `Duyệt ${selectedIds.size}` : "Duyệt"}</span>
           </Button>
 
-          <Button size="sm" variant="outline"
-            onClick={() => window.open("/api/ops/content-pipeline/execute/schedule_all", "_blank")}
+          <Button size="sm" variant="outline" disabled={showScheduleMbs}
+            onClick={() => setShowScheduleMbs(true)}
             title="Lên lịch Meta Business Suite">
-            <Rocket size={12} />
+            {showScheduleMbs ? <Loader2 size={12} className="animate-spin" /> : <Rocket size={12} />}
             <span className="ml-1">Lên Lịch MBS</span>
           </Button>
 
@@ -804,7 +982,7 @@ export function PlannerBoard() {
                 <colgroup>
                   <col style={{ width: "90px" }} />
                   <col style={{ width: "42px" }} />
-                  {ACCOUNTS.map(() => <col key={Math.random()} />)}
+                  {ACCOUNTS.map(a => <col key={a.key} />)}
                 </colgroup>
                 <thead>
                   <tr>
@@ -931,6 +1109,11 @@ export function PlannerBoard() {
       {/* ── CEO Delegate modal ── */}
       {showDelegate && planId && (
         <DelegateModal planId={planId} onClose={() => setShowDelegate(false)} />
+      )}
+
+      {/* ── Schedule MBS modal ── */}
+      {showScheduleMbs && (
+        <ScheduleMbsModal onClose={() => setShowScheduleMbs(false)} />
       )}
     </DndContext>
   );

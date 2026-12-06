@@ -52,5 +52,29 @@ describe("Paperclip ops UI dead script refs & SCRIPTS_CONFIG parity guard (GEM-3
     for (const m of contentPipelineSrc.matchAll(/execScript\(\s*["']([^"']+)["']\s*\)/g)) {
       expect(cfgKeys.has(m[1]), `ContentPipelinePage.tsx execScript('${m[1]}') missing in SCRIPTS_CONFIG`).toBe(true);
     }
+
+    const uiSrcRoot = path.resolve(OPS_DIR, "../..");
+    const walk = (dir: string, out: string[] = []): string[] => {
+      for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+        const p = path.join(dir, ent.name);
+        if (ent.isDirectory()) {
+          if (ent.name !== "__tests__" && ent.name !== "node_modules") walk(p, out);
+        } else if (/\.(ts|tsx|js|jsx)$/.test(ent.name) && !/\.(test|spec)\./.test(ent.name)) {
+          out.push(p);
+        }
+      }
+      return out;
+    };
+
+    const getExecuteRe = /(?:window\.open\s*\(|new\s+EventSource\s*\(|\bhref\s*=\s*)[^\n;]*?\/api\/ops\/content-pipeline\/execute\//;
+    const staticKeyRe = /\/api\/ops\/content-pipeline\/execute\/([A-Za-z0-9_-]+)/g;
+    for (const filePath of walk(uiSrcRoot)) {
+      const rel = path.relative(uiSrcRoot, filePath).replace(/\\/g, "/");
+      const src = fs.readFileSync(filePath, "utf8");
+      expect(src, `${rel} must not call POST-only /api/ops/content-pipeline/execute/ via GET (window.open/EventSource/href)`).not.toMatch(getExecuteRe);
+      for (const m of src.matchAll(staticKeyRe)) {
+        expect(cfgKeys.has(m[1]), `${rel} references unknown script key '${m[1]}' not in SCRIPTS_CONFIG`).toBe(true);
+      }
+    }
   });
 });
