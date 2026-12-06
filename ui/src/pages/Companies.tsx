@@ -175,7 +175,7 @@ export function Companies() {
                         value={editName}
                         onChange={(e) => setEditName(e.target.value)}
                         aria-label="Company name"
-                        className="h-7 text-sm"
+                        className="min-h-[44px] sm:min-h-0 sm:h-7 text-base sm:text-sm"
                         autoFocus
                         onKeyDown={(e) => {
                           if (e.key === "Enter") saveEdit();
@@ -186,13 +186,21 @@ export function Companies() {
                         variant="ghost"
                         size="icon-xs"
                         aria-label="Save company name"
+                        className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0"
                         onClick={saveEdit}
                         disabled={editMutation.isPending}
+                        aria-busy={editMutation.isPending}
                       >
-                        <Check className="h-3.5 w-3.5 text-green-500" />
+                        <Check className="h-3.5 w-3.5 text-green-600 dark:text-green-400" aria-hidden="true" />
                       </Button>
-                      <Button variant="ghost" size="icon-xs" aria-label="Cancel rename" onClick={cancelEdit}>
-                        <X className="h-3.5 w-3.5 text-muted-foreground" />
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label="Cancel rename"
+                        className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0"
+                        onClick={cancelEdit}
+                      >
+                        <X className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
                       </Button>
                     </div>
                   ) : (
@@ -213,13 +221,13 @@ export function Companies() {
                         variant="ghost"
                         size="icon-xs"
                         aria-label={`Rename ${company.name}`}
-                        className="text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                        className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 text-muted-foreground opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 focus-visible:opacity-100"
                         onClick={(e) => {
                           e.stopPropagation();
                           startEdit(company.id, company.name);
                         }}
                       >
-                        <Pencil className="h-3 w-3" />
+                        <Pencil className="h-3 w-3" aria-hidden="true" />
                       </Button>
                     </div>
                   )}
@@ -238,9 +246,9 @@ export function Companies() {
                         variant="ghost"
                         size="icon-xs"
                         aria-label={`Actions for ${company.name}`}
-                        className="text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+                        className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 text-muted-foreground opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
                       >
-                        <MoreHorizontal className="h-4 w-4" />
+                        <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
@@ -295,7 +303,8 @@ export function Companies() {
               {/* Delete confirmation */}
               {isConfirmingDelete && (
                 <div
-                  className="mt-4 flex items-center justify-between bg-destructive/5 border border-destructive/20 rounded-md px-4 py-3"
+                  role="alert"
+                  className="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-destructive/5 border border-destructive/20 rounded-md px-4 py-3"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <p className="text-sm text-destructive font-medium">
