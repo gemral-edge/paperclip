@@ -22,7 +22,7 @@ if sys.stderr.encoding.lower() != 'utf-8':
 
 # ─── Config ────────────────────────────────────────────────────────────────
 SOPS_DIR = Path(r"C:\Users\Jennie Chu\Desktop\Projects\crypto-pattern-scanner\memory\sops")
-API_BASE = "http://localhost:3101/api/ops/sop-engine"
+API_BASE = f"{os.environ.get('PAPERCLIP_API_URL', 'http://localhost:3100').rstrip('/')}/api/ops/sop-engine"
 
 # Đọc từ env hoặc hardcode (local dev only)
 SUPABASE_URL = os.environ.get("GEMRAL_SUPABASE_URL", "")

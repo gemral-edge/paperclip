@@ -735,7 +735,7 @@ router.post('/send', async (req, res) => {
 
   // 3. Forward (nền) đến sub-handler theo channel_type (đã resolve fail-closed ở bước 0),
   //    rồi cập nhật status theo id.
-  const forwardUrl = `http://localhost:${process.env.PORT || 3101}/api/channels/${sub}/send`;
+  const forwardUrl = `http://localhost:${process.env.PAPERCLIP_LISTEN_PORT || process.env.PORT || 3100}/api/channels/${sub}/send`;
   (async () => {
     try {
       const fwdRes = await fetch(forwardUrl, {

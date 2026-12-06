@@ -30,7 +30,7 @@ async function spawnAgentForTicket(
       return;
     }
 
-    const port = process.env.PORT || 3101;
+    const port = process.env.PAPERCLIP_LISTEN_PORT || process.env.PORT || 3100;
     const base = `http://localhost:${port}/api`;
 
     // 2. Create Paperclip issue assigned to agent
