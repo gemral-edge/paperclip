@@ -10,7 +10,8 @@ import { issuesApi } from "../api/issues";
 import type { TranscriptEntry } from "../adapters";
 import { queryKeys } from "../lib/queryKeys";
 import { cn, relativeTime } from "../lib/utils";
-import { ExternalLink, Pause, Play, X } from "lucide-react";
+import { getRecentAssigneeIds, sortAgentsByRecency, trackRecentAssignee } from "../lib/recent-assignees";
+import { ChevronDown, ExternalLink, Pause, Play, X } from "lucide-react";
 import { Identity } from "./Identity";
 import { RunTranscriptView } from "./transcript/RunTranscriptView";
 import { useLiveRunTranscripts } from "./transcript/useLiveRunTranscripts";
@@ -63,6 +64,41 @@ export async function cancelRunAndLinkedIssue(
     );
     if (cancellable.length === 0) break;
     await Promise.all(cancellable.map((r) => deps.cancelRun(r.id)));
+  }
+}
+
+export interface ReassignRunDeps {
+  updateIssue: (id: string, data: Record<string, unknown>) => Promise<unknown>;
+  cancelRun: (runId: string) => Promise<unknown>;
+}
+
+const defaultReassignRunDeps: ReassignRunDeps = {
+  updateIssue: (id, data) => issuesApi.update(id, data),
+  cancelRun: (runId) => heartbeatsApi.cancel(runId),
+};
+
+/**
+ * Chuyển vé của thẻ run sang agent khác (chị Jennie 07/12): đổi người nhận (server tự đánh thức agent mới,
+ * kèm bình luận ghi vết) rồi hủy lượt đang chờ/chạy của agent cũ để 2 agent không cùng làm 1 vé.
+ * Lượt cũ đã kết thúc trước khi kịp hủy (404/409) thì bỏ qua — vé đã sang người mới.
+ */
+export async function reassignRunIssue(
+  run: Pick<LiveRunForIssue, "id" | "status" | "issueId">,
+  to: { id: string; name: string },
+  fromName: string,
+  deps: ReassignRunDeps = defaultReassignRunDeps,
+): Promise<void> {
+  if (!run.issueId) throw new Error("Lượt này không gắn vé nào để chuyển.");
+  await deps.updateIssue(run.issueId, {
+    assigneeAgentId: to.id,
+    assigneeUserId: null,
+    comment: `Chuyển vé từ ${fromName} sang ${to.name} (bấm trên bảng điều khiển).`,
+  });
+  if (!isRunCancellable(run.status)) return;
+  try {
+    await deps.cancelRun(run.id);
+  } catch (err) {
+    if (!(err instanceof ApiError && (err.status === 404 || err.status === 409))) throw err;
   }
 }
 
@@ -225,6 +261,7 @@ export function ActiveAgentsPanel({ companyId }: ActiveAgentsPanelProps) {
                     key={run.id}
                     run={run}
                     agent={agentById.get(run.agentId)}
+                    agents={agents ?? []}
                     companyId={companyId}
                     issue={run.issueId ? issueById.get(run.issueId) : undefined}
                     transcript={transcriptByRun.get(run.id) ?? []}
@@ -434,6 +471,100 @@ export function RunNowButton({ run, agent, companyId }: { run: LiveRunForIssue; 
 }
 
 /**
+ * Tên agent trên thẻ run = ô chọn để chuyển vé cho agent khác. Thẻ không gắn vé → tên tĩnh như cũ.
+ * Dùng `<select>` gốc (Radix Select crash trong Paperclip — CLAUDE.md).
+ */
+export function ReassignAgentSelect({
+  run,
+  agents,
+  issue,
+  companyId,
+}: {
+  run: LiveRunForIssue;
+  agents: Agent[];
+  issue?: Issue;
+  companyId: string;
+}) {
+  const queryClient = useQueryClient();
+  const options = useMemo(
+    () =>
+      sortAgentsByRecency(
+        agents.filter((a) => a.status !== "terminated" || a.id === run.agentId),
+        getRecentAssigneeIds(),
+      ),
+    [agents, run.agentId],
+  );
+  const mutation = useMutation({
+    mutationFn: (to: Agent) => reassignRunIssue(run, { id: to.id, name: to.name }, run.agentName),
+    onSuccess: (_data, to) => {
+      trackRecentAssignee(to.id);
+      invalidateAgentRuntimeQueries(queryClient);
+      queryClient.invalidateQueries({ queryKey: ["issues"] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.sidebarBadges(companyId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.activity(companyId) });
+    },
+  });
+
+  if (!run.issueId || options.length < 2) {
+    return <Identity name={run.agentName} size="sm" className="min-w-0 [&>span:last-child]:!text-[11px]" />;
+  }
+
+  const issueLabel = issue?.identifier ?? run.issueId.slice(0, 8);
+  const errorText = mutation.error instanceof Error ? mutation.error.message : "Không chuyển được, chọn lại để thử";
+
+  return (
+    <span className="flex min-w-0 flex-col" onClick={(e) => e.stopPropagation()}>
+      <span className="relative flex min-w-0 items-center">
+        <select
+          aria-label={`Chuyển vé ${issueLabel} cho agent khác`}
+          title={mutation.isPending ? "Đang chuyển…" : mutation.isError ? errorText : `Bấm để chuyển vé ${issueLabel} cho agent khác`}
+          value={run.agentId}
+          disabled={mutation.isPending || mutation.isSuccess}
+          aria-busy={mutation.isPending}
+          onClick={(e) => e.stopPropagation()}
+          onChange={(e) => {
+            e.stopPropagation();
+            const to = options.find((a) => a.id === e.target.value);
+            if (!to || to.id === run.agentId) return;
+            const cancelNote = isRunCancellable(run.status)
+              ? `\nLượt ${run.status === "running" ? "đang chạy" : "đang xếp hàng"} của ${run.agentName} sẽ bị hủy.`
+              : "";
+            if (!window.confirm(`Chuyển vé ${issueLabel} từ ${run.agentName} sang ${to.name}?${cancelNote}`)) {
+              e.target.value = run.agentId;
+              return;
+            }
+            mutation.mutate(to);
+          }}
+          className={cn(
+            "max-w-[150px] cursor-pointer appearance-none truncate rounded-md border bg-transparent py-0.5 pl-1.5 pr-5 text-[11px] font-medium text-foreground transition-colors disabled:cursor-wait disabled:opacity-60",
+            mutation.isPending && "animate-pulse",
+            mutation.isError
+              ? "border-red-500/60 bg-red-500/10"
+              : "border-transparent hover:border-border hover:bg-accent/40 focus-visible:border-border",
+          )}
+        >
+          {options.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.name}
+              {a.status === "paused" ? " (tạm dừng)" : ""}
+            </option>
+          ))}
+        </select>
+        <ChevronDown className="pointer-events-none absolute right-1 h-3 w-3 text-muted-foreground" />
+      </span>
+      {mutation.isError && (
+        <span role="alert" className="mt-0.5 text-[10px] text-red-600 dark:text-red-400">
+          {errorText}
+        </span>
+      )}
+      {mutation.isSuccess && (
+        <span className="mt-0.5 text-[10px] text-muted-foreground">Đã chuyển, đang cập nhật…</span>
+      )}
+    </span>
+  );
+}
+
+/**
  * Nút Hủy trên thẻ run khi lượt đang `queued` hoặc `running`: hủy lượt chạy và đóng issue liên kết sang `cancelled`.
  */
 export function CancelRunButton({
@@ -498,6 +629,7 @@ export function CancelRunButton({
 function AgentRunCard({
   run,
   agent,
+  agents,
   companyId,
   issue,
   transcript,
@@ -506,6 +638,7 @@ function AgentRunCard({
 }: {
   run: LiveRunForIssue;
   agent?: Agent;
+  agents: Agent[];
   companyId: string;
   issue?: Issue;
   transcript: TranscriptEntry[];
@@ -539,7 +672,7 @@ function AgentRunCard({
               ) : (
                 <span className="inline-flex h-2.5 w-2.5 shrink-0 rounded-full bg-muted-foreground/35" />
               )}
-              <Identity name={run.agentName} size="sm" className="min-w-0 [&>span:last-child]:!text-[11px]" />
+              <ReassignAgentSelect run={run} agents={agents} issue={issue} companyId={companyId} />
             </div>
             <div className="mt-2 flex items-center gap-2 text-[11px] text-muted-foreground">
               <span>{isActive ? "Live now" : run.status === "queued" ? `Queued ${relativeTime(run.createdAt)}` : run.finishedAt ? `Finished ${relativeTime(run.finishedAt)}` : `Started ${relativeTime(run.createdAt)}`}</span>

@@ -11,7 +11,9 @@ import type { LiveRunForIssue } from "../api/heartbeats";
 import {
   ActiveAgentsPanel,
   CancelRunButton,
+  ReassignAgentSelect,
   RunNowButton,
+  reassignRunIssue,
   cancelRunAndLinkedIssue,
   isRunCancellable,
   runCardNow,
@@ -543,5 +545,68 @@ describe("ActiveAgentsPanel render states", () => {
     });
     errContainer.remove();
     errClient.clear();
+  });
+});
+
+describe("ActiveAgentsPanel chuyển vé sang agent khác (07/12)", () => {
+  const to = { id: "agent-2", name: "Gem Kỹ Sư 2" };
+
+  it("đổi người nhận kèm bình luận ghi vết, rồi hủy lượt đang xếp hàng của agent cũ", async () => {
+    const calls: string[] = [];
+    const updateIssue = vi.fn(async (_id: string, _data: Record<string, unknown>) => { calls.push("update"); });
+    const cancelRun = vi.fn(async () => { calls.push("cancel"); });
+    await reassignRunIssue(makeRun({ status: "queued" }), to, "Gem BE", { updateIssue, cancelRun });
+    expect(updateIssue).toHaveBeenCalledWith("issue-12345678-aaaa-bbbb", expect.objectContaining({
+      assigneeAgentId: "agent-2",
+      assigneeUserId: null,
+      comment: expect.stringContaining("từ Gem BE sang Gem Kỹ Sư 2"),
+    }));
+    expect(cancelRun).toHaveBeenCalledWith("run-1");
+    expect(calls).toEqual(["update", "cancel"]);
+  });
+
+  it("lượt đã kết thúc thì chỉ đổi người, không hủy; lượt cũ vừa xong (409/404) thì bỏ qua; lỗi khác ném ra", async () => {
+    const updateIssue = vi.fn(async () => undefined);
+    const cancelRun = vi.fn(async () => undefined);
+    await reassignRunIssue(makeRun({ status: "succeeded" }), to, "Gem BE", { updateIssue, cancelRun });
+    expect(cancelRun).not.toHaveBeenCalled();
+
+    const gone = vi.fn(async () => { throw new ApiError("not queued", 409, {}); });
+    await expect(reassignRunIssue(makeRun({ status: "running" }), to, "Gem BE", { updateIssue, cancelRun: gone })).resolves.toBeUndefined();
+
+    const boom = vi.fn(async () => { throw new ApiError("boom", 500, {}); });
+    await expect(reassignRunIssue(makeRun({ status: "running" }), to, "Gem BE", { updateIssue, cancelRun: boom })).rejects.toThrow("boom");
+  });
+
+  it("không gắn vé thì báo lỗi, không gọi API", async () => {
+    const updateIssue = vi.fn();
+    await expect(reassignRunIssue(makeRun({ issueId: null }), to, "Gem BE", { updateIssue, cancelRun: vi.fn() })).rejects.toThrow();
+    expect(updateIssue).not.toHaveBeenCalled();
+  });
+
+  it("thẻ có vé hiện ô chọn agent (bỏ agent đã nghỉ, đánh dấu tạm dừng); thẻ không vé giữ tên tĩnh", () => {
+    const queryClient = new QueryClient();
+    const agents = [
+      makeAgent({ id: "agent-1", name: "Gem BE" }),
+      makeAgent({ id: "agent-2", name: "Gem Kỹ Sư 2", status: "paused" }),
+      makeAgent({ id: "agent-3", name: "Agent Đã Nghỉ", status: "terminated" }),
+    ];
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={queryClient}>
+        <ReassignAgentSelect run={makeRun({ agentName: "Gem BE" })} agents={agents} issue={makeIssue()} companyId="company-1" />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain("<select");
+    expect(html).toContain("Chuyển vé GEM-2200 cho agent khác");
+    expect(html).toContain("Gem Kỹ Sư 2 (tạm dừng)");
+    expect(html).not.toContain("Agent Đã Nghỉ");
+
+    const noIssue = renderToStaticMarkup(
+      <QueryClientProvider client={queryClient}>
+        <ReassignAgentSelect run={makeRun({ issueId: null, agentName: "Gem BE" })} agents={agents} companyId="company-1" />
+      </QueryClientProvider>,
+    );
+    expect(noIssue).not.toContain("<select");
+    expect(noIssue).toContain("Gem BE");
   });
 });
