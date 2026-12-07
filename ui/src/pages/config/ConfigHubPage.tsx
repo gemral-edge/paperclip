@@ -1823,7 +1823,7 @@ function SystemTab() {
           </div>
           <div className="p-3 rounded-lg border space-y-1">
             <div className="text-xs font-medium text-muted-foreground">Port</div>
-            <div className="text-sm font-semibold">{health?.port || "3101"}</div>
+            <div className="text-sm font-semibold">{health?.port || "3100"}</div>
           </div>
           <div className="p-3 rounded-lg border space-y-1">
             <div className="text-xs font-medium text-muted-foreground">Data Directory</div>

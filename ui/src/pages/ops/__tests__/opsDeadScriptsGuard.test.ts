@@ -77,4 +77,32 @@ describe("Paperclip ops UI dead script refs & SCRIPTS_CONFIG parity guard (GEM-3
       }
     }
   });
+
+  it("ui/src has zero non-comment hardcoded legacy port 3101 references (GEM-3627)", () => {
+    const uiSrcRoot = path.resolve(OPS_DIR, "../..");
+    const walk = (dir: string, out: string[] = []): string[] => {
+      for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+        const p = path.join(dir, ent.name);
+        if (ent.isDirectory()) {
+          if (ent.name !== "__tests__" && ent.name !== "node_modules") walk(p, out);
+        } else if (/\.(ts|tsx|js|jsx)$/.test(ent.name) && !/\.(test|spec)\./.test(ent.name)) {
+          out.push(p);
+        }
+      }
+      return out;
+    };
+
+    const hits: string[] = [];
+    for (const filePath of walk(uiSrcRoot)) {
+      const raw = fs.readFileSync(filePath, "utf8");
+      const cleaned = raw.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+      if (
+        /(?:127\.0\.0\.1|localhost):3101\b/.test(cleaned) ||
+        /\b(?:port|PAPERCLIP_LISTEN_PORT|PORT)\s*(?:\|\||\?\?)\s*['"]?3101\b/i.test(cleaned)
+      ) {
+        hits.push(path.relative(uiSrcRoot, filePath).replace(/\\/g, "/"));
+      }
+    }
+    expect(hits, `Legacy port 3101 found in ui/src: ${hits.join(", ")}`).toEqual([]);
+  });
 });
