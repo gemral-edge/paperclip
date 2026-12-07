@@ -25,6 +25,7 @@
  */
 import { useState } from 'react';
 import { Mail, Send, Loader2, Copy, CheckCircle2, ChevronDown, ChevronRight, CalendarPlus } from 'lucide-react';
+import { stripEmailEditorArtifacts } from '@/lib/sanitizeEmailEditorHtml';
 
 export function ResendSendSection({
   sender, subject, recipients, bcc, manualHtml,
@@ -37,7 +38,7 @@ export function ResendSendSection({
 
   const handleCopyHtml = async () => {
     try {
-      await navigator.clipboard.writeText(output || manualHtml || '');
+      await navigator.clipboard.writeText(stripEmailEditorArtifacts(output || manualHtml || ''));
       addToast?.({ type: 'success', message: 'Đã sao chép HTML email.' });
     } catch {
       addToast?.({ type: 'error', message: 'Không thể sao chép.' });

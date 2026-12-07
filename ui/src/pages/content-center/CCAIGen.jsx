@@ -1,5 +1,6 @@
 import React, { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import { copyToClipboard } from '@/lib/clipboard';
+import { stripEmailEditorArtifacts } from '@/lib/sanitizeEmailEditorHtml';
 import { useSearchParams } from 'next/navigation';
 import {
   Sparkles,
@@ -2013,7 +2014,7 @@ export default function AiGenPage() {
           if (now >= scheduledTime) {
             if (!(await plannerService.claimScheduled(item.id))) return;
             const { from, to, subject, html } = item.scheduledContent.emailData;
-            opsApi.sendEmail({ from, to, subject, html })
+            opsApi.sendEmail({ from, to, subject, html: stripEmailEditorArtifacts(html) })
               .then(data => {
                 const newStatus = data.success ? 'published' : 'planned';
                 plannerService.update(item.id, { status: newStatus });
@@ -2856,12 +2857,13 @@ KHÔNG liệt kê tính năng / điểm mạnh / lợi ích khô khan. PHẢI vi
   // -- Copy --
   const handleCopy = useCallback(async () => {
     try {
-      await navigator.clipboard.writeText(output);
+      const isHtmlOutput = outputType === 'email_html' || outputType === 'doc_tai_lieu';
+      await navigator.clipboard.writeText(isHtmlOutput ? stripEmailEditorArtifacts(output) : output);
       addToast({ type: 'success', message: 'Đã sao chép vào clipboard.' });
     } catch {
       addToast({ type: 'error', message: 'Không thể sao chép.' });
     }
-  }, [output, addToast]);
+  }, [output, outputType, addToast]);
 
   const defaultFilename = useMemo(() => {
     if (!output) return 'Gemral-Content';
@@ -2877,6 +2879,7 @@ KHÔNG liệt kê tính năng / điểm mạnh / lợi ích khô khan. PHẢI vi
     const isDocHtml = outputType === 'doc_tai_lieu' || outputType === 'email_html';
     const extension = isDocHtml ? 'html' : 'md';
     const mimeType = isDocHtml ? 'text/html' : 'text/markdown';
+    const downloadContent = isDocHtml ? stripEmailEditorArtifacts(output) : output;
 
     // Tìm tiêu đề
     let title = customFilename.trim() || defaultFilename;
@@ -2891,7 +2894,7 @@ KHÔNG liệt kê tính năng / điểm mạnh / lợi ích khô khan. PHẢI vi
 
         // Add file to folder
         const folder = zip.folder(folderName);
-        folder.file(filename, output);
+        folder.file(filename, downloadContent);
 
         const content = await zip.generateAsync({ type: 'blob' });
         const url = URL.createObjectURL(content);
@@ -2909,7 +2912,7 @@ KHÔNG liệt kê tính năng / điểm mạnh / lợi ích khô khan. PHẢI vi
       }
     } else {
       const filename = `${title}.${extension}`;
-      const blob = new Blob([output], { type: mimeType });
+      const blob = new Blob([downloadContent], { type: mimeType });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -3397,7 +3400,7 @@ KHÔNG liệt kê tính năng / điểm mạnh / lợi ích khô khan. PHẢI vi
 
   // -- Send email via Resend + track in cc_email_campaigns --
   const handleSendEmail = useCallback(async () => {
-    const htmlContent = output || manualEmailHtml;
+    const htmlContent = stripEmailEditorArtifacts(output || manualEmailHtml);
     if (!htmlContent || !emailRecipients.trim()) {
       addToast({ type: 'error', message: 'Vui lòng nhập HTML email và địa chỉ người nhận.' });
       return;
@@ -3641,7 +3644,7 @@ KHÔNG liệt kê tính năng / điểm mạnh / lợi ích khô khan. PHẢI vi
       if (e.data.type === 'email-content-updated' && e.data.html) {
         // Mark as syncing so the memo returns cached srcDoc (prevents iframe reload)
         emailSyncingRef.current = true;
-        setOutput(e.data.html);
+        setOutput(stripEmailEditorArtifacts(e.data.html));
         // Reset flag after React finishes re-rendering
         setTimeout(() => { emailSyncingRef.current = false; }, 50);
       }
@@ -3784,7 +3787,7 @@ KHÔNG liệt kê tính năng / điểm mạnh / lợi ích khô khan. PHẢI vi
 </head><body><div class="markdown-body">${parsedHtml}</div></body></html>`;
     }
 
-    const baseTag = `<base href="${window.location.origin}/">`;
+    const baseTag = `<base data-edt-base="1" href="${window.location.origin}/">`;
 
     // Comprehensive script: drag-drop, inline editing, delete, image replace
     const interactiveScript = `
@@ -3795,13 +3798,36 @@ KHÔNG liệt kê tính năng / điểm mạnh / lợi ích khô khan. PHẢI vi
   var redoStack = [];
   var maxHistory = 50;
 
-  function saveSnapshot() {
+  function serializeCleanHtml() {
     var clone = document.documentElement.cloneNode(true);
-    clone.querySelectorAll('.edt-drop-row, .edt-del-btn, script').forEach(function(el) { el.remove(); });
+    clone.querySelectorAll('.edt-drop-row, .edt-del-btn, script, base[data-edt-base], style[data-edt-style]').forEach(function(el) { el.remove(); });
+    clone.querySelectorAll('base').forEach(function(el) {
+      var href = el.getAttribute('href') || '';
+      if (/^https?:\\/\\/(localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0|\\[::1\\])(?::\\d+)?\\b/i.test(href)) el.remove();
+    });
+    clone.querySelectorAll('style').forEach(function(el) {
+      if (/\\.edt-(?:drop-line|del-btn|edit-mode)\\b/.test(el.textContent || '')) el.remove();
+    });
     clone.querySelectorAll('[contenteditable]').forEach(function(el) { el.removeAttribute('contenteditable'); });
-    var body = clone.querySelector('body');
-    if (body) body.classList.remove('edt-edit-mode');
-    var snap = '<!DOCTYPE html><html>' + clone.innerHTML + '</html>';
+    clone.querySelectorAll('[data-edt-pos]').forEach(function(el) {
+      el.removeAttribute('data-edt-pos');
+      if (el.style) el.style.removeProperty('position');
+      if (!(el.getAttribute('style') || '').trim()) el.removeAttribute('style');
+    });
+    clone.querySelectorAll('[data-edt-ovf]').forEach(function(el) {
+      el.removeAttribute('data-edt-ovf');
+      if (el.style) el.style.removeProperty('overflow');
+      if (!(el.getAttribute('style') || '').trim()) el.removeAttribute('style');
+    });
+    clone.querySelectorAll('.edt-active, .edt-hover, .edt-edit-mode').forEach(function(el) {
+      el.classList.remove('edt-active', 'edt-hover', 'edt-edit-mode');
+      if (el.classList.length === 0) el.removeAttribute('class');
+    });
+    return '<!DOCTYPE html><html>' + clone.innerHTML + '</html>';
+  }
+
+  function saveSnapshot() {
+    var snap = serializeCleanHtml();
     if (undoStack.length === 0 || undoStack[undoStack.length - 1] !== snap) {
       undoStack.push(snap);
       if (undoStack.length > maxHistory) undoStack.shift();
@@ -3846,6 +3872,7 @@ KHÔNG liệt kê tính năng / điểm mạnh / lợi ích khô khan. PHẢI vi
 
   // --- STYLES ---
   var style = document.createElement('style');
+  style.setAttribute('data-edt-style', '1');
   style.textContent = [
     '.edt-drop-line { display:none; height:4px; background:#FFBD59; border-radius:2px; box-shadow:0 0 8px rgba(255,189,89,0.5); }',
     '.edt-drop-line.show { display:block; }',
@@ -3867,13 +3894,7 @@ KHÔNG liệt kê tính năng / điểm mạnh / lợi ích khô khan. PHẢI vi
   }
 
   function syncToParent() {
-    // Clone the DOM to extract clean HTML without mutating the live document
-    var clone = document.documentElement.cloneNode(true);
-    clone.querySelectorAll('.edt-drop-row, .edt-del-btn, script').forEach(function(el) { el.remove(); });
-    clone.querySelectorAll('[contenteditable]').forEach(function(el) { el.removeAttribute('contenteditable'); });
-    var body = clone.querySelector('body');
-    if (body) body.classList.remove('edt-edit-mode');
-    var html = '<!DOCTYPE html><html>' + clone.innerHTML + '</html>';
+    var html = serializeCleanHtml();
     window.parent.postMessage({ type: 'email-content-updated', html: html }, '*');
   }
 
@@ -3925,7 +3946,7 @@ KHÔNG liệt kê tính năng / điểm mạnh / lợi ích khô khan. PHẢI vi
       tr.parentNode.insertBefore(dropRow, tr);
       // Delete button on each content tr
       tr.classList.add('edt-active');
-      tr.style.position = 'relative';
+      if (!tr.style.position) { tr.setAttribute('data-edt-pos', '1'); tr.style.position = 'relative'; }
       var del = document.createElement('div');
       del.className = 'edt-del-btn';
       del.innerHTML = '&times;';
@@ -3941,7 +3962,11 @@ KHÔNG liệt kê tính năng / điểm mạnh / lợi ích khô khan. PHẢI vi
       }, true);  // useCapture = true to fire before image click handlers
       // Append to first td or tr itself — ensure overflow visible for images
       var firstTd = tr.querySelector('td');
-      if (firstTd) { firstTd.style.position = 'relative'; firstTd.style.overflow = 'visible'; firstTd.appendChild(del); }
+      if (firstTd) {
+        if (!firstTd.style.position) { firstTd.setAttribute('data-edt-pos', '1'); firstTd.style.position = 'relative'; }
+        if (!firstTd.style.overflow) { firstTd.setAttribute('data-edt-ovf', '1'); firstTd.style.overflow = 'visible'; }
+        firstTd.appendChild(del);
+      }
     });
     // One more drop indicator at the very end
     var lastTable = document.querySelector('table');
@@ -4087,14 +4112,17 @@ KHÔNG liệt kê tính năng / điểm mạnh / lợi ích khô khan. PHẢI vi
       result = result + interactiveScript;
     }
     const headIdx = result.indexOf('<head>');
+    let finalSrcDoc;
     if (headIdx !== -1) {
-      return result.slice(0, headIdx + 6) + baseTag + result.slice(headIdx + 6);
+      finalSrcDoc = result.slice(0, headIdx + 6) + baseTag + result.slice(headIdx + 6);
+    } else {
+      const headUpperIdx = result.indexOf('<HEAD>');
+      if (headUpperIdx !== -1) {
+        finalSrcDoc = result.slice(0, headUpperIdx + 6) + baseTag + result.slice(headUpperIdx + 6);
+      } else {
+        finalSrcDoc = baseTag + result;
+      }
     }
-    const headUpperIdx = result.indexOf('<HEAD>');
-    if (headUpperIdx !== -1) {
-      return result.slice(0, headUpperIdx + 6) + baseTag + result.slice(headUpperIdx + 6);
-    }
-    const finalSrcDoc = baseTag + result;
     emailSrcDocRef.current = finalSrcDoc;
     return finalSrcDoc;
   }, [output, isEditing]);

@@ -15,6 +15,7 @@
  *      then displays "· đã override" for the step.
  */
 import React, { useState } from 'react';
+import { stripEmailEditorArtifacts } from '@/lib/sanitizeEmailEditorHtml';
 
 function timeAgo(iso) {
   if (!iso) return '';
@@ -151,7 +152,7 @@ export default function DripStepHtmlEditor({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          html_body: htmlBody,
+          html_body: stripEmailEditorArtifacts(htmlBody),
           subject: htmlSubject,
           preview_text: htmlPreview || null,
           from_name: fromName,
