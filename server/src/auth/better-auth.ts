@@ -74,7 +74,7 @@ export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins?
   const publicUrl = process.env.PAPERCLIP_PUBLIC_URL ?? baseUrl;
   const isHttpOnly = publicUrl ? publicUrl.startsWith("http://") : false;
 
-  const authConfig = {
+  const authConfig: Parameters<typeof betterAuth>[0] = {
     baseURL: baseUrl,
     secret,
     trustedOrigins: effectiveTrustedOrigins,

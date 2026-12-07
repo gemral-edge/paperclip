@@ -44,15 +44,16 @@
   },
   "dependencies": {
     "@paperclipai/shared": "workspace:*",
-    "drizzle-orm": "^0.38.4",
+    "drizzle-orm": "^0.45.4",
     "embedded-postgres": "^18.1.0-beta.16",
     "postgres": "^3.4.5"
   },
   "devDependencies": {
     "@types/node": "^24.6.0",
-    "drizzle-kit": "^0.31.9",
+    "drizzle-kit": "^0.31.11",
     "tsx": "^4.19.2",
     "typescript": "^5.7.3",
-    "vitest": "^3.0.5"
+    "vite": "^6.4.6",
+    "vitest": "^4.1.12"
   }
 }
