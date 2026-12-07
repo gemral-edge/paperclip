@@ -103,10 +103,10 @@ export function Activity() {
   const hasFilteredResults = (filtered?.length ?? 0) > 0;
 
   return (
-    <div className="space-y-4">
+    <div role="region" aria-label="Activity" className="space-y-4">
       <div className="flex items-center justify-end">
         <Select value={filter} onValueChange={setFilter}>
-          <SelectTrigger className="w-[140px] h-8 text-xs" aria-label="Filter activity by entity type">
+          <SelectTrigger className="w-full sm:w-[160px] min-h-[44px] sm:min-h-0 sm:h-8 text-base sm:text-xs" aria-label="Filter activity by entity type">
             <SelectValue placeholder="Filter by type" />
           </SelectTrigger>
           <SelectContent>
@@ -126,7 +126,7 @@ export function Activity() {
           className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
         >
           <span>{error instanceof Error ? error.message : "Failed to load activity."}</span>
-          <Button type="button" size="sm" variant="outline" onClick={() => refetch()}>
+          <Button type="button" size="sm" variant="outline" className="min-h-[44px] sm:min-h-0" onClick={() => refetch()}>
             Retry
           </Button>
         </div>

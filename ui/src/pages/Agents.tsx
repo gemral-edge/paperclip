@@ -470,11 +470,12 @@ export function Agents() {
         </Tabs>
 
         <div className="relative max-w-xs w-full sm:w-48 ml-auto sm:ml-4">
-          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
           <Input
             type="search"
+            aria-label="Search agents"
             placeholder="Search agents..."
-            className="w-full pl-8 h-8 text-xs"
+            className="w-full pl-8 min-h-[44px] sm:min-h-0 sm:h-8 text-base sm:text-xs"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
@@ -485,8 +486,8 @@ export function Agents() {
           {effectiveView === "list" && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm" className="h-8 px-2.5 text-xs">
-                  <ArrowDownUp className="h-3.5 w-3.5 mr-1.5" />
+                <Button variant="outline" size="sm" className="min-h-[44px] sm:min-h-0 sm:h-8 px-2.5 text-xs">
+                  <ArrowDownUp className="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
                   Sort
                 </Button>
               </DropdownMenuTrigger>
@@ -509,7 +510,7 @@ export function Agents() {
               type="button"
               aria-expanded={filtersOpen}
               className={cn(
-                "flex items-center gap-1.5 px-2 py-1.5 text-xs transition-colors border border-border",
+                "flex items-center gap-1.5 min-h-[44px] sm:min-h-0 px-2 py-1.5 text-xs transition-colors border border-border",
                 filtersOpen || showTerminated ? "text-foreground bg-accent" : "text-muted-foreground hover:bg-accent/50"
               )}
               onClick={() => setFiltersOpen(!filtersOpen)}
@@ -524,7 +525,7 @@ export function Agents() {
                   type="button"
                   role="checkbox"
                   aria-checked={showTerminated}
-                  className="flex items-center gap-2 w-full px-2 py-1.5 text-xs text-left hover:bg-accent/50 transition-colors"
+                  className="flex items-center gap-2 w-full min-h-[44px] sm:min-h-0 px-2 py-1.5 text-xs text-left hover:bg-accent/50 transition-colors"
                   onClick={() => setShowTerminated(!showTerminated)}
                 >
                   <span className={cn(
@@ -547,7 +548,7 @@ export function Agents() {
                 aria-pressed={effectiveView === "list"}
                 title="List view"
                 className={cn(
-                  "p-1.5 transition-colors",
+                  "min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 p-1.5 inline-flex items-center justify-center transition-colors",
                   effectiveView === "list" ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent/50"
                 )}
                 onClick={() => {
@@ -563,7 +564,7 @@ export function Agents() {
                 aria-pressed={effectiveView === "org"}
                 title="Org chart view"
                 className={cn(
-                  "p-1.5 transition-colors",
+                  "min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 p-1.5 inline-flex items-center justify-center transition-colors",
                   effectiveView === "org" ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent/50"
                 )}
                 onClick={() => {
@@ -575,8 +576,8 @@ export function Agents() {
               </button>
             </div>
           )}
-          <Button size="sm" variant="outline" onClick={openNewAgent}>
-            <Plus className="h-3.5 w-3.5 mr-1.5" />
+          <Button size="sm" variant="outline" className="min-h-[44px] sm:min-h-0" onClick={openNewAgent}>
+            <Plus className="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
             New Agent
           </Button>
         </div>
@@ -592,6 +593,7 @@ export function Agents() {
           <Button
             size="xs"
             variant="outline"
+            className="min-h-[44px] sm:min-h-0"
             onClick={() => void queryClient.invalidateQueries({ queryKey: queryKeys.agents.list(selectedCompanyId!) })}
           >
             Retry
@@ -651,6 +653,7 @@ export function Agents() {
           <Button
             size="xs"
             variant="outline"
+            className="min-h-[44px] sm:min-h-0"
             onClick={() => {
               setShowTerminated(false);
               setSearchQuery("");
@@ -731,8 +734,9 @@ function AgentPauseResumeActions({
         variant="outline"
         size="xs"
         disabled={toggleDisabled}
+        aria-label={toggleLabel}
         title={toggleAction === "resume" ? "Tiếp tục chạy agent (Resume)" : "Tạm dừng agent (Pause)"}
-        className="min-w-[4.75rem] justify-start"
+        className={compact ? "min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 justify-center" : "min-w-[4.75rem] justify-start"}
         onClick={(e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -740,11 +744,11 @@ function AgentPauseResumeActions({
         }}
       >
         {pendingAction === "pause" || pendingAction === "resume" ? (
-          <Loader2 className="h-3 w-3 animate-spin" />
+          <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
         ) : toggleAction === "resume" ? (
-          <Play className="h-3 w-3" />
+          <Play className="h-3 w-3" aria-hidden="true" />
         ) : (
-          <Pause className="h-3 w-3" />
+          <Pause className="h-3 w-3" aria-hidden="true" />
         )}
         <span className={compact ? "sr-only" : undefined}>{toggleLabel}</span>
       </Button>
@@ -753,11 +757,13 @@ function AgentPauseResumeActions({
         variant="outline"
         size="xs"
         disabled={heartbeatDisabled}
+        aria-label="Run heartbeat"
         title={
           status === "paused"
             ? "Agent đang tạm dừng — bấm Resume trước khi chạy heartbeat"
             : "Chạy heartbeat ngay (Run Heartbeat)"
         }
+        className={compact ? "min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 justify-center" : undefined}
         onClick={(e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -765,9 +771,9 @@ function AgentPauseResumeActions({
         }}
       >
         {pendingAction === "invoke" ? (
-          <Loader2 className="h-3 w-3 animate-spin" />
+          <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
         ) : (
-          <HeartPulse className="h-3 w-3" />
+          <HeartPulse className="h-3 w-3" aria-hidden="true" />
         )}
         <span className={compact ? "sr-only" : undefined}>Heartbeat</span>
       </Button>
@@ -1203,7 +1209,7 @@ export function AgentModelQuickEdit({
                     void handleSelectModel(selectedAdapter, modelSearch.trim());
                   }
                 }}
-                className="h-7 text-xs"
+                className="min-h-[44px] sm:min-h-0 sm:h-7 text-base sm:text-xs"
               />
               {modelSearch.trim() && (
                 <Button
@@ -1342,7 +1348,7 @@ function SortableAgentRow({
         {...listeners}
         className="flex items-center justify-center px-2 cursor-grab active:cursor-grabbing hover:bg-accent/50 text-muted-foreground hover:text-foreground"
       >
-        <GripVertical className="h-4 w-4 opacity-0 group-hover:opacity-100 transition-opacity" />
+        <GripVertical className="h-4 w-4 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity" aria-hidden="true" />
       </div>
       <div className="flex-1 min-w-0">
         <EntityRow
