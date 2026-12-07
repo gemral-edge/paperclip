@@ -11,8 +11,10 @@ import type { TranscriptEntry } from "../adapters";
 import { queryKeys } from "../lib/queryKeys";
 import { cn, relativeTime } from "../lib/utils";
 import { getRecentAssigneeIds, sortAgentsByRecency, trackRecentAssignee } from "../lib/recent-assignees";
-import { ChevronDown, ExternalLink, Pause, Play, X } from "lucide-react";
+import { Check, ChevronDown, ExternalLink, Pause, Play, X } from "lucide-react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Identity } from "./Identity";
+import { AgentIcon } from "./AgentIconPicker";
 import { RunTranscriptView } from "./transcript/RunTranscriptView";
 import { useLiveRunTranscripts } from "./transcript/useLiveRunTranscripts";
 
@@ -471,8 +473,8 @@ export function RunNowButton({ run, agent, companyId }: { run: LiveRunForIssue; 
 }
 
 /**
- * Tên agent trên thẻ run = ô chọn để chuyển vé cho agent khác. Thẻ không gắn vé → tên tĩnh như cũ.
- * Dùng `<select>` gốc (Radix Select crash trong Paperclip — CLAUDE.md).
+ * Tên agent trên thẻ run = nút mở khung chọn agent để chuyển vé (cùng khuôn ô "Người nhận" của
+ * IssueProperties: Popover + ô tìm + danh sách, xác nhận ngay trong khung). Thẻ không gắn vé → tên tĩnh.
  */
 export function ReassignAgentSelect({
   run,
@@ -486,6 +488,9 @@ export function ReassignAgentSelect({
   companyId: string;
 }) {
   const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const [pending, setPending] = useState<Agent | null>(null);
   const options = useMemo(
     () =>
       sortAgentsByRecency(
@@ -498,6 +503,7 @@ export function ReassignAgentSelect({
     mutationFn: (to: Agent) => reassignRunIssue(run, { id: to.id, name: to.name }, run.agentName),
     onSuccess: (_data, to) => {
       trackRecentAssignee(to.id);
+      setOpen(false);
       invalidateAgentRuntimeQueries(queryClient);
       queryClient.invalidateQueries({ queryKey: ["issues"] });
       queryClient.invalidateQueries({ queryKey: queryKeys.sidebarBadges(companyId) });
@@ -510,57 +516,133 @@ export function ReassignAgentSelect({
   }
 
   const issueLabel = issue?.identifier ?? run.issueId.slice(0, 8);
-  const errorText = mutation.error instanceof Error ? mutation.error.message : "Không chuyển được, chọn lại để thử";
+  const errorText = mutation.error instanceof Error ? mutation.error.message : "Không chuyển được, thử lại";
+  const q = search.trim().toLowerCase();
+  const filtered = q ? options.filter((a) => a.name.toLowerCase().includes(q)) : options;
+  const cancelNote = isRunCancellable(run.status)
+    ? `Lượt ${run.status === "running" ? "đang chạy" : "đang xếp hàng"} của ${run.agentName} sẽ bị hủy.`
+    : null;
 
   return (
-    <span className="flex min-w-0 flex-col" onClick={(e) => e.stopPropagation()}>
-      <span className="relative flex min-w-0 items-center">
-        <select
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        if (mutation.isPending) return;
+        setOpen(next);
+        if (!next) {
+          setSearch("");
+          setPending(null);
+          mutation.reset();
+        }
+      }}
+    >
+      <PopoverTrigger asChild>
+        <button
+          type="button"
           aria-label={`Chuyển vé ${issueLabel} cho agent khác`}
-          title={mutation.isPending ? "Đang chuyển…" : mutation.isError ? errorText : `Bấm để chuyển vé ${issueLabel} cho agent khác`}
-          value={run.agentId}
-          disabled={mutation.isPending || mutation.isSuccess}
-          aria-busy={mutation.isPending}
+          title={mutation.isSuccess ? "Đã chuyển, đang cập nhật…" : `Bấm để chuyển vé ${issueLabel} cho agent khác`}
+          disabled={mutation.isSuccess}
           onClick={(e) => e.stopPropagation()}
-          onChange={(e) => {
-            e.stopPropagation();
-            const to = options.find((a) => a.id === e.target.value);
-            if (!to || to.id === run.agentId) return;
-            const cancelNote = isRunCancellable(run.status)
-              ? `\nLượt ${run.status === "running" ? "đang chạy" : "đang xếp hàng"} của ${run.agentName} sẽ bị hủy.`
-              : "";
-            if (!window.confirm(`Chuyển vé ${issueLabel} từ ${run.agentName} sang ${to.name}?${cancelNote}`)) {
-              e.target.value = run.agentId;
-              return;
-            }
-            mutation.mutate(to);
-          }}
           className={cn(
-            "max-w-[150px] cursor-pointer appearance-none truncate rounded-md border bg-transparent py-0.5 pl-1.5 pr-5 text-[11px] font-medium text-foreground transition-colors disabled:cursor-wait disabled:opacity-60",
-            mutation.isPending && "animate-pulse",
-            mutation.isError
-              ? "border-red-500/60 bg-red-500/10"
-              : "border-transparent hover:border-border hover:bg-accent/40 focus-visible:border-border",
+            "group -ml-1 inline-flex min-w-0 max-w-full items-center gap-1 rounded-md px-1 py-0.5 transition-colors disabled:opacity-60",
+            open ? "bg-accent" : "hover:bg-accent/60",
           )}
         >
-          {options.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.name}
-              {a.status === "paused" ? " (tạm dừng)" : ""}
-            </option>
-          ))}
-        </select>
-        <ChevronDown className="pointer-events-none absolute right-1 h-3 w-3 text-muted-foreground" />
-      </span>
-      {mutation.isError && (
-        <span role="alert" className="mt-0.5 text-[10px] text-red-600 dark:text-red-400">
-          {errorText}
-        </span>
-      )}
-      {mutation.isSuccess && (
-        <span className="mt-0.5 text-[10px] text-muted-foreground">Đã chuyển, đang cập nhật…</span>
-      )}
-    </span>
+          <Identity name={run.agentName} size="sm" className="min-w-0 [&>span:last-child]:!text-[11px]" />
+          <ChevronDown
+            className={cn(
+              "h-3 w-3 shrink-0 text-muted-foreground/60 transition-transform group-hover:text-foreground",
+              open && "rotate-180",
+            )}
+          />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        collisionPadding={16}
+        className="w-64 p-1"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {pending ? (
+          <div className="space-y-2 p-2 text-xs">
+            <p className="font-medium text-foreground">Chuyển vé {issueLabel}?</p>
+            <p className="text-muted-foreground">
+              Từ <span className="font-medium text-foreground">{run.agentName}</span> sang{" "}
+              <span className="font-medium text-foreground">{pending.name}</span>.
+              {cancelNote ? ` ${cancelNote}` : ""}
+            </p>
+            {mutation.isError && (
+              <p role="alert" className="text-red-600 dark:text-red-400">{errorText}</p>
+            )}
+            <div className="flex justify-end gap-1.5 pt-1">
+              <button
+                type="button"
+                disabled={mutation.isPending}
+                onClick={() => { setPending(null); mutation.reset(); }}
+                className="rounded-md border border-border px-2.5 py-1 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
+              >
+                Quay lại
+              </button>
+              <button
+                type="button"
+                disabled={mutation.isPending}
+                aria-busy={mutation.isPending}
+                onClick={() => mutation.mutate(pending)}
+                className="rounded-md bg-foreground px-2.5 py-1 font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-60"
+              >
+                {mutation.isPending ? "Đang chuyển…" : "Chuyển vé"}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="mb-1 border-b border-border px-2 pb-1 pt-1">
+              <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                Chuyển {issueLabel} cho
+              </p>
+              <input
+                className="mt-1 w-full bg-transparent py-1 text-base outline-none placeholder:text-muted-foreground/50 sm:text-xs"
+                placeholder="Tìm agent…"
+                aria-label="Tìm agent để chuyển vé"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                autoFocus
+              />
+            </div>
+            <div className="max-h-64 overflow-y-auto overscroll-contain">
+              {filtered.length === 0 ? (
+                <p className="px-2 py-3 text-center text-xs text-muted-foreground">Không có agent nào khớp.</p>
+              ) : (
+                filtered.map((a) => {
+                  const isCurrent = a.id === run.agentId;
+                  return (
+                    <button
+                      type="button"
+                      key={a.id}
+                      disabled={isCurrent}
+                      onClick={() => setPending(a)}
+                      className={cn(
+                        "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors",
+                        isCurrent ? "cursor-default bg-accent" : "hover:bg-accent/50",
+                      )}
+                    >
+                      <AgentIcon icon={a.icon} className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                      <span className="min-w-0 flex-1 truncate">{a.name}</span>
+                      {a.status === "paused" && (
+                        <span className="shrink-0 rounded bg-amber-500/10 px-1.5 py-[1px] text-[9px] font-medium text-amber-600 dark:text-amber-400">
+                          tạm dừng
+                        </span>
+                      )}
+                      {isCurrent && <Check className="h-3 w-3 shrink-0 text-muted-foreground" />}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </>
+        )}
+      </PopoverContent>
+    </Popover>
   );
 }
 

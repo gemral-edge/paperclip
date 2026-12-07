@@ -584,29 +584,55 @@ describe("ActiveAgentsPanel chuyển vé sang agent khác (07/12)", () => {
     expect(updateIssue).not.toHaveBeenCalled();
   });
 
-  it("thẻ có vé hiện ô chọn agent (bỏ agent đã nghỉ, đánh dấu tạm dừng); thẻ không vé giữ tên tĩnh", () => {
+  it("thẻ có vé: tên agent là nút mở khung; mở ra lọc agent đã nghỉ, đánh dấu tạm dừng, chọn thì hỏi xác nhận", async () => {
     const queryClient = new QueryClient();
     const agents = [
       makeAgent({ id: "agent-1", name: "Gem BE" }),
       makeAgent({ id: "agent-2", name: "Gem Kỹ Sư 2", status: "paused" }),
       makeAgent({ id: "agent-3", name: "Agent Đã Nghỉ", status: "terminated" }),
     ];
-    const html = renderToStaticMarkup(
+    const closedHtml = renderToStaticMarkup(
       <QueryClientProvider client={queryClient}>
         <ReassignAgentSelect run={makeRun({ agentName: "Gem BE" })} agents={agents} issue={makeIssue()} companyId="company-1" />
       </QueryClientProvider>,
     );
-    expect(html).toContain("<select");
-    expect(html).toContain("Chuyển vé GEM-2200 cho agent khác");
-    expect(html).toContain("Gem Kỹ Sư 2 (tạm dừng)");
-    expect(html).not.toContain("Agent Đã Nghỉ");
+    expect(closedHtml).toContain('aria-label="Chuyển vé GEM-2200 cho agent khác"');
+    expect(closedHtml).not.toContain("<select");
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const cardClick = vi.fn();
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <div onClick={cardClick}>
+            <ReassignAgentSelect run={makeRun({ agentName: "Gem BE" })} agents={agents} issue={makeIssue()} companyId="company-1" />
+          </div>
+        </QueryClientProvider>,
+      );
+    });
+    const trigger = container.querySelector('button[aria-label^="Chuyển vé"]') as HTMLButtonElement;
+    await act(async () => { trigger.click(); });
+    expect(cardClick).not.toHaveBeenCalled();
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("Gem Kỹ Sư 2");
+    expect(text).toContain("tạm dừng");
+    expect(text).not.toContain("Agent Đã Nghỉ");
+    const target = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("Gem Kỹ Sư 2")) as HTMLButtonElement;
+    await act(async () => { target.click(); });
+    expect(cardClick).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Chuyển vé GEM-2200?");
+    expect(document.body.textContent).toContain("Lượt đang xếp hàng của Gem BE sẽ bị hủy.");
+    await act(async () => { root.unmount(); });
+    container.remove();
 
     const noIssue = renderToStaticMarkup(
       <QueryClientProvider client={queryClient}>
         <ReassignAgentSelect run={makeRun({ issueId: null, agentName: "Gem BE" })} agents={agents} companyId="company-1" />
       </QueryClientProvider>,
     );
-    expect(noIssue).not.toContain("<select");
+    expect(noIssue).not.toContain("Chuyển vé");
     expect(noIssue).toContain("Gem BE");
   });
 });
