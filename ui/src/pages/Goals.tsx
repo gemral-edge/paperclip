@@ -39,7 +39,7 @@ export function Goals() {
       {error && (
         <div role="alert" className="flex items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
           <span>{error instanceof Error ? error.message : "Failed to load goals."}</span>
-          <Button type="button" size="sm" variant="outline" onClick={() => refetch()}>
+          <Button type="button" size="sm" variant="outline" className="min-h-[44px] sm:min-h-0" onClick={() => refetch()}>
             Retry
           </Button>
         </div>
@@ -56,9 +56,10 @@ export function Goals() {
 
       {goals && goals.length > 0 && (
         <>
-          <div className="flex items-center justify-start">
-            <Button type="button" size="sm" variant="outline" onClick={() => openNewGoal()}>
-              <Plus className="h-3.5 w-3.5 mr-1.5" />
+          <div className="flex items-center justify-between gap-3">
+            <h1 className="text-xl font-semibold tracking-tight">Goals</h1>
+            <Button type="button" size="sm" variant="outline" className="min-h-[44px] sm:min-h-0" onClick={() => openNewGoal()}>
+              <Plus className="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
               New Goal
             </Button>
           </div>

@@ -239,8 +239,8 @@ export function Routines() {
             Recurring work definitions that materialize into auditable execution issues.
           </p>
         </div>
-        <Button type="button" onClick={() => setComposerOpen(true)}>
-          <Plus className="mr-2 h-4 w-4" />
+        <Button type="button" className="min-h-[44px] sm:min-h-0" onClick={() => setComposerOpen(true)}>
+          <Plus className="mr-2 h-4 w-4" aria-hidden="true" />
           Create routine
         </Button>
       </div>
@@ -268,6 +268,7 @@ export function Routines() {
               type="button"
               variant="ghost"
               size="sm"
+              className="min-h-[44px] sm:min-h-0"
               onClick={() => {
                 setComposerOpen(false);
                 setAdvancedOpen(false);
@@ -282,6 +283,7 @@ export function Routines() {
             <div className="px-5 pt-5 pb-3">
               <textarea
                 ref={titleInputRef}
+                aria-label="Routine title"
                 className="w-full resize-none overflow-hidden bg-transparent text-xl font-semibold outline-none placeholder:text-muted-foreground/50"
                 placeholder="Routine title"
                 rows={1}
@@ -421,7 +423,7 @@ export function Routines() {
 
             <div className="border-t border-border/60 px-5 py-3">
               <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
-                <CollapsibleTrigger className="flex w-full items-center justify-between text-left">
+                <CollapsibleTrigger className="flex min-h-[44px] sm:min-h-0 w-full items-center justify-between text-left">
                   <div>
                     <p className="text-sm font-medium">Advanced delivery settings</p>
                     <p className="text-sm text-muted-foreground">Keep policy controls secondary to the work definition.</p>
@@ -477,6 +479,7 @@ export function Routines() {
             <div className="flex flex-col gap-2 sm:items-end">
               <Button
                 type="button"
+                className="min-h-[44px] sm:min-h-0"
                 onClick={() => createRoutine.mutate()}
                 disabled={
                   createRoutine.isPending ||
@@ -485,7 +488,7 @@ export function Routines() {
                   !draft.assigneeAgentId
                 }
               >
-                <Plus className="mr-2 h-4 w-4" />
+                <Plus className="mr-2 h-4 w-4" aria-hidden="true" />
                 {createRoutine.isPending ? "Creating..." : "Create routine"}
               </Button>
               {createRoutine.isError ? (
@@ -502,7 +505,7 @@ export function Routines() {
         <Card role="alert">
           <CardContent className="flex flex-wrap items-center justify-between gap-3 pt-6 text-sm text-destructive">
             <span>{error instanceof Error ? error.message : "Failed to load routines"}</span>
-            <Button type="button" variant="outline" size="sm" onClick={() => void refetch()}>
+            <Button type="button" variant="outline" size="sm" className="min-h-[44px] sm:min-h-0" onClick={() => void refetch()}>
               Retry
             </Button>
           </CardContent>
@@ -542,7 +545,7 @@ export function Routines() {
                       className="align-middle border-b border-border transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring last:border-b-0 cursor-pointer"
                       onClick={() => navigate(`/routines/${routine.id}`)}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
+                        if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
                           e.preventDefault();
                           navigate(`/routines/${routine.id}`);
                         }
@@ -627,8 +630,8 @@ export function Routines() {
                       <td className="px-3 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
-                            <Button variant="ghost" size="icon-sm" aria-label={`More actions for ${routine.title}`}>
-                              <MoreHorizontal className="h-4 w-4" />
+                            <Button variant="ghost" size="icon-sm" className="min-h-[44px] min-w-[44px] sm:min-h-8 sm:min-w-8" aria-label={`More actions for ${routine.title}`}>
+                              <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
