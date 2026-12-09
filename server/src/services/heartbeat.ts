@@ -95,6 +95,7 @@ import {
   type SessionCompactionPolicy,
 } from "@paperclipai/adapter-utils";
 import { uuidAny } from "./sql-any.js";
+import { getDefaultClaudeAuthAlerts, isClaudeAuthFailure, type ClaudeAuthAlerts } from "./scheduler-health-alert.js";
 
 // GEM-1443: cron slots that passed before this process started were missed while the
 // server was down (keep the stale guard); slots after it were missed by us (fire late).
@@ -1302,7 +1303,8 @@ function buildRunSummaryComment(input: {
 }
 
 
-export function heartbeatService(db: Db) {
+export function heartbeatService(db: Db, opts?: { claudeAuthAlerts?: ClaudeAuthAlerts }) {
+  const claudeAuthAlerts = opts?.claudeAuthAlerts ?? getDefaultClaudeAuthAlerts();
 
   const instanceSettings = instanceSettingsService(db);
   const getCurrentUserRedactionOptions = async () => ({
@@ -2588,12 +2590,12 @@ export function heartbeatService(db: Db) {
     agentId: string,
     outcome: "succeeded" | "failed" | "cancelled" | "timed_out",
     opts?: { retryScheduled?: boolean; infraFault?: boolean },
-  ) {
+  ): Promise<string | null> {
     const existing = await getAgent(agentId);
-    if (!existing) return;
+    if (!existing) return null;
 
     if (existing.status === "paused" || existing.status === "terminated") {
-      return;
+      return existing.status;
     }
 
     const runningCount = await countRunningRunsForAgent(agentId);
@@ -2630,6 +2632,7 @@ export function heartbeatService(db: Db) {
         },
       });
     }
+    return updated?.status ?? null;
   }
 
   // GEM-1004: quota wall → persist a retry plan in agent_runtime_state.state_json
@@ -4541,6 +4544,15 @@ export function heartbeatService(db: Db) {
             } as Record<string, unknown>)
           : null;
 
+      const effectiveErrorCode =
+        outcome === "timed_out"
+          ? "timeout"
+          : outcome === "cancelled"
+            ? "cancelled"
+            : outcome === "failed"
+              ? (adapterResult.errorCode ?? "adapter_failed")
+              : null;
+
       await setRunStatus(run.id, status, {
         finishedAt: new Date(),
         error:
@@ -4550,14 +4562,7 @@ export function heartbeatService(db: Db) {
                 adapterResult.errorMessage ?? (outcome === "timed_out" ? "Timed out" : "Adapter failed"),
                 currentUserRedactionOptions,
               ),
-        errorCode:
-          outcome === "timed_out"
-            ? "timeout"
-            : outcome === "cancelled"
-              ? "cancelled"
-              : outcome === "failed"
-                ? (adapterResult.errorCode ?? "adapter_failed")
-                : null,
+        errorCode: effectiveErrorCode,
         exitCode: adapterResult.exitCode,
         signal: adapterResult.signal,
         usageJson,
@@ -4676,7 +4681,35 @@ export function heartbeatService(db: Db) {
         adapterResult,
         nextSeq: () => seq++,
       });
-      await finalizeAgentStatus(agent.id, outcome, { retryScheduled: quotaRetry !== null });
+      const finalizedStatus = await finalizeAgentStatus(agent.id, outcome, { retryScheduled: quotaRetry !== null });
+      if (agent.adapterType === "claude_local" && outcome === "succeeded") {
+        claudeAuthAlerts.recordRecovery();
+      } else if (
+        outcome === "failed" &&
+        isClaudeAuthFailure({
+          adapterType: agent.adapterType,
+          errorCode: effectiveErrorCode,
+          errorMessage: adapterResult.errorMessage,
+          resultJson: adapterResult.resultJson,
+          stderrExcerpt,
+        })
+      ) {
+        logger.warn(
+          { runId: run.id, agentId: agent.id, agentName: agent.name, errorCode: effectiveErrorCode, agentStatus: finalizedStatus },
+          "[heartbeat] Claude CLI OAuth expired — sending immediate Telegram alert",
+        );
+        claudeAuthAlerts.recordAuthFailure({
+          agentId: agent.id,
+          agentName: agent.name,
+          agentRole: agent.role,
+          adapterType: agent.adapterType,
+          runId: run.id,
+          errorCode: effectiveErrorCode,
+          errorMessage: adapterResult.errorMessage ?? stderrExcerpt ?? "Claude CLI authentication required",
+          agentStatus: finalizedStatus ?? "error",
+          source: "heartbeat",
+        });
+      }
     } catch (err) {
       const message = redactCurrentUserText(
         err instanceof Error ? err.message : "Unknown adapter failure",
@@ -4694,7 +4727,19 @@ export function heartbeatService(db: Db) {
       }
 
       const isTransientDbInfra = isTransientDbInfraError(message);
-      const catchErrorCode = isTransientDbInfra ? "db_transient_error" : "adapter_failed";
+      const isClaudeAuthErr =
+        !isTransientDbInfra &&
+        isClaudeAuthFailure({
+          adapterType: agent.adapterType,
+          errorCode: null,
+          errorMessage: message,
+          stderrExcerpt,
+        });
+      const catchErrorCode = isTransientDbInfra
+        ? "db_transient_error"
+        : isClaudeAuthErr
+          ? "claude_auth_required"
+          : "adapter_failed";
 
       const failedRun = await setRunStatus(run.id, "failed", {
         error: message,
@@ -4762,10 +4807,23 @@ export function heartbeatService(db: Db) {
         }).catch(() => null);
       }
 
-      await finalizeAgentStatus(agent.id, "failed", {
+      const catchFinalStatus = await finalizeAgentStatus(agent.id, "failed", {
         retryScheduled: catchQuotaRetry !== null,
         infraFault: isTransientDbInfra,
       });
+      if (isClaudeAuthErr) {
+        claudeAuthAlerts.recordAuthFailure({
+          agentId: agent.id,
+          agentName: agent.name,
+          agentRole: agent.role,
+          adapterType: agent.adapterType,
+          runId: run.id,
+          errorCode: catchErrorCode,
+          errorMessage: message,
+          agentStatus: catchFinalStatus ?? "error",
+          source: "heartbeat",
+        });
+      }
     }
     } catch (outerErr) {
           // Setup code before adapter.execute threw (e.g. ensureRuntimeState, resolveWorkspaceForRun).

@@ -9,6 +9,8 @@ import { tmpdir, homedir } from 'node:os';
 import { EventEmitter } from 'node:events';
 import { spawnHidden } from '../spawn-hidden.js';
 import { killProcessTree } from '@paperclipai/adapter-utils/server-utils';
+import { detectClaudeLoginRequired } from '@paperclipai/adapter-claude-local/server';
+import { getDefaultClaudeAuthAlerts } from '../services/scheduler-health-alert.js';
 import {
   findAntigravityReplyByTurnMarker,
   looksLikeSystemPromptLeak as agyLooksLikeLeak,
@@ -716,6 +718,19 @@ async function runViaClaude(
           console.log(`[Router] Clearing stale session for ${config.slug}`);
           await clearThreadSession(sessionKey);
         }
+        const loginMeta = detectClaudeLoginRequired({ parsed: null, stdout, stderr });
+        if (loginMeta.requiresLogin) {
+          getDefaultClaudeAuthAlerts().recordAuthFailure({
+            agentId: config.slug,
+            agentName: config.slug,
+            adapterType: 'claude_local',
+            runId: streamKey,
+            errorCode: 'claude_auth_required',
+            errorMessage: stderr.substring(0, 240) || `Exit code ${code}`,
+            agentStatus: 'error',
+            source: 'channel_router',
+          });
+        }
         streamEvents.emit('agent:error', { agentSlug: config.slug, streamKey, error: stderr.substring(0, 200) });
         reject(new Error(stderr.substring(0, 200) || `Exit code ${code}`));
         return;
@@ -726,6 +741,8 @@ async function runViaClaude(
       //         {type:"result", result:"...", session_id:"..."}, etc.
       let reply = '';
       let newSessionId: string | null = null;
+      let resultParsed: Record<string, unknown> | null = null;
+      let resultIsError = false;
       const textChunks: string[] = [];
       try {
         const lines = stdout.trim().split('\n').filter(l => l.trim());
@@ -736,11 +753,15 @@ async function runViaClaude(
             if (parsed.session_id) newSessionId = parsed.session_id;
 
             // Final result (legacy + new format)
-            if (parsed.type === 'result' && parsed.result) {
-              if (typeof parsed.result === 'string') {
-                reply = parsed.result;
-              } else if (Array.isArray(parsed.result)) {
-                reply = parsed.result.filter((b: any) => b.type === 'text').map((b: any) => b.text).join('\n');
+            if (parsed.type === 'result') {
+              resultParsed = parsed;
+              resultIsError = parsed.is_error === true;
+              if (parsed.result) {
+                if (typeof parsed.result === 'string') {
+                  reply = parsed.result;
+                } else if (Array.isArray(parsed.result)) {
+                  reply = parsed.result.filter((b: any) => b.type === 'text').map((b: any) => b.text).join('\n');
+                }
               }
             }
             // Assistant message with content blocks
@@ -764,6 +785,28 @@ async function runViaClaude(
         // Use result if available, otherwise combine text chunks
         if (!reply && textChunks.length > 0) {
           reply = textChunks.join('');
+        }
+        if (code !== 0 || resultIsError) {
+          const loginMeta = detectClaudeLoginRequired({ parsed: resultParsed, stdout, stderr });
+          if (loginMeta.requiresLogin) {
+            const authErr = (reply || stderr || `Claude CLI auth error (exit ${code})`).substring(0, 300);
+            console.error(`[Router] Claude CLI OAuth expired for ${config.slug}: ${authErr}`);
+            getDefaultClaudeAuthAlerts().recordAuthFailure({
+              agentId: config.slug,
+              agentName: config.slug,
+              adapterType: 'claude_local',
+              runId: streamKey,
+              errorCode: 'claude_auth_required',
+              errorMessage: authErr,
+              agentStatus: 'error',
+              source: 'channel_router',
+            });
+            streamEvents.emit('agent:error', { agentSlug: config.slug, streamKey, error: authErr });
+            reject(new Error(authErr));
+            return;
+          }
+        } else if (reply) {
+          getDefaultClaudeAuthAlerts().recordRecovery();
         }
         // Last resort: if nothing parsed, DON'T return raw JSON — return error message
         if (!reply) {

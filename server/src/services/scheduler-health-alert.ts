@@ -1,3 +1,5 @@
+import { detectClaudeLoginRequired } from "@paperclipai/adapter-claude-local/server";
+
 /**
  * GEM-1443: Telegram alert when the heartbeat scheduler itself is unhealthy.
  *
@@ -88,7 +90,10 @@ const BOARD_CHAT_ID = "6486938519"; // Jennie
 /** Plain-text Telegram send (no Markdown: log text breaks legacy parsing). No token → no-op. */
 export async function sendSchedulerAlertTelegram(text: string): Promise<void> {
   const token = process.env.TELEGRAM_BOT_TOKEN;
-  if (!token) return;
+  if (!token) {
+    console.warn("[scheduler-alert] TELEGRAM_BOT_TOKEN not set — skipping Telegram alert");
+    return;
+  }
   const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -96,4 +101,128 @@ export async function sendSchedulerAlertTelegram(text: string): Promise<void> {
     signal: AbortSignal.timeout(10_000),
   });
   if (!res.ok) throw new Error(`Telegram ${res.status}`);
+}
+
+/**
+ * GEM-3780: Immediate Telegram alert when any `claude_local` agent fails due to
+ * Claude CLI OAuth expiry (`claude_auth_required` / `login reached its time limit`).
+ * All Claude agents on this host share one OAuth session, so alerting on the first
+ * failure catches the outage immediately instead of waiting hours for S1 audit.
+ */
+export const CLAUDE_AUTH_ALERT_COOLDOWN_MS = 60 * 60_000;
+
+export interface ClaudeAuthFailureEvent {
+  agentId: string;
+  agentName: string;
+  agentRole?: string | null;
+  adapterType?: string | null;
+  runId?: string | null;
+  errorCode?: string | null;
+  errorMessage?: string | null;
+  agentStatus?: string | null;
+  source?: "heartbeat" | "channel_router";
+}
+
+export interface ClaudeAuthAlerts {
+  recordAuthFailure(event: ClaudeAuthFailureEvent): boolean;
+  recordRecovery(): void;
+}
+
+const NON_AUTH_ERROR_CODES = new Set([
+  "claude_weekly_limit",
+  "timeout",
+  "cancelled",
+  "process_lost",
+  "db_transient_error",
+]);
+
+export function isClaudeAuthFailure(input: {
+  adapterType?: string | null;
+  errorCode?: string | null;
+  errorMessage?: string | null;
+  resultJson?: Record<string, unknown> | null;
+  stderrExcerpt?: string | null;
+}): boolean {
+  if (input.errorCode === "claude_auth_required") return true;
+  if (input.errorCode && NON_AUTH_ERROR_CODES.has(input.errorCode)) return false;
+  if (input.adapterType && input.adapterType !== "claude_local") return false;
+  return detectClaudeLoginRequired({
+    parsed: input.resultJson ?? null,
+    stdout: input.errorMessage ?? "",
+    stderr: input.stderrExcerpt ?? "",
+  }).requiresLogin;
+}
+
+export function formatClaudeAuthAlertMessage(
+  event: ClaudeAuthFailureEvent,
+  suppressedAgents: readonly string[] = [],
+): string {
+  const shortId = event.agentId.slice(0, 8);
+  const runPart = event.runId ? ` · run ${event.runId.slice(0, 8)}` : "";
+  const sourcePart = event.source === "channel_router" ? " (kênh chat)" : "";
+  const lines = [
+    "[Paperclip] 🔴 Hết hạn đăng nhập Claude CLI OAuth",
+    `Agent: ${event.agentName} (${shortId}) — trạng thái: ${event.agentStatus || "error"}${runPart}${sourcePart}`,
+  ];
+  if (suppressedAgents.length > 0) {
+    lines.push(`Các agent khác cũng lỗi trong lúc chờ: ${suppressedAgents.join(", ")}`);
+  }
+  const excerpt = (event.errorMessage ?? "").replace(/\s+/g, " ").trim().slice(0, 240);
+  if (excerpt) {
+    lines.push(`Lỗi: ${excerpt}`);
+  }
+  lines.push("Cách xử lý: chạy claude auth login trên máy chủ Paperclip để khôi phục các agent Claude (CEO, Gem Đối Tác Quỹ...).");
+  return lines.join("\n");
+}
+
+export function createClaudeAuthAlerts(opts: {
+  send: Send;
+  now?: () => number;
+  cooldownMs?: number;
+  onSendError?: (err: unknown, event: ClaudeAuthFailureEvent) => void;
+}): ClaudeAuthAlerts {
+  const now = opts.now ?? Date.now;
+  const cooldownMs = opts.cooldownMs ?? CLAUDE_AUTH_ALERT_COOLDOWN_MS;
+  let lastSentAt: number | null = null;
+  const suppressedAgents = new Set<string>();
+
+  return {
+    recordAuthFailure(event: ClaudeAuthFailureEvent): boolean {
+      const t = now();
+      if (lastSentAt !== null && t - lastSentAt < cooldownMs) {
+        suppressedAgents.add(event.agentName);
+        return false;
+      }
+      const prevLastSentAt = lastSentAt;
+      const extra = [...suppressedAgents].filter((n) => n !== event.agentName);
+      lastSentAt = t;
+      suppressedAgents.clear();
+      const text = formatClaudeAuthAlertMessage(event, extra);
+      void opts.send(text).catch((err) => {
+        if (lastSentAt === t) {
+          lastSentAt = prevLastSentAt;
+        }
+        opts.onSendError?.(err, event);
+      });
+      return true;
+    },
+    recordRecovery(): void {
+      lastSentAt = null;
+      suppressedAgents.clear();
+    },
+  };
+}
+
+const defaultClaudeAuthAlerts = createClaudeAuthAlerts({
+  send: sendSchedulerAlertTelegram,
+  onSendError: (err, ev) => {
+    console.warn(
+      `[claude-auth-alert] Telegram send failed for ${ev.agentName} (${ev.agentId.slice(0, 8)}):`,
+      err instanceof Error ? err.message : String(err),
+    );
+  },
+});
+
+export function getDefaultClaudeAuthAlerts(): ClaudeAuthAlerts {
+  return defaultClaudeAuthAlerts;
 }

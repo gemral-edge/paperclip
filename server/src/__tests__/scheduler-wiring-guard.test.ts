@@ -64,4 +64,26 @@ describe("scheduler wiring guard (GEM-1443)", () => {
     const agentsSvc = src("services/agents.ts");
     expect(agentsSvc).toMatch(/catchUpBeyondGrace:\s*hasCatchUpBeyondGrace\(existing\.runtimeConfig\)/);
   });
+
+  it("GEM-3780: Claude OAuth expiry detection + immediate Telegram alert stay wired in adapter, heartbeat, and channel router", () => {
+    const parse = src("../../packages/adapters/claude-local/src/server/parse.ts");
+    expect(parse).toMatch(/failed\\s\+to\\s\+authenticate/);
+    expect(parse).toMatch(/login\\s\+reached\\s\+its\\s\+time\\s\+limit/);
+    const idx = src("../../packages/adapters/claude-local/src/server/index.ts");
+    expect(idx).toMatch(/detectClaudeLoginRequired/);
+    const exec = src("../../packages/adapters/claude-local/src/server/execute.ts");
+    expect(exec).toMatch(/parsed\.is_error === true/);
+    expect(exec).toMatch(/failed && loginMeta\.requiresLogin/);
+    const alert = src("services/scheduler-health-alert.ts");
+    expect(alert).toMatch(/createClaudeAuthAlerts/);
+    expect(alert).toMatch(/isClaudeAuthFailure/);
+    expect(alert).toMatch(/getDefaultClaudeAuthAlerts/);
+    const hb = src("services/heartbeat.ts");
+    expect(hb).toMatch(/isClaudeAuthFailure\(/);
+    expect(hb).toMatch(/claudeAuthAlerts\.recordAuthFailure\(/);
+    expect(hb).toMatch(/claudeAuthAlerts\.recordRecovery\(/);
+    const router = src("channels/router.ts");
+    expect(router).toMatch(/detectClaudeLoginRequired\(/);
+    expect(router).toMatch(/getDefaultClaudeAuthAlerts\(\)\.recordAuthFailure\(/);
+  });
 });

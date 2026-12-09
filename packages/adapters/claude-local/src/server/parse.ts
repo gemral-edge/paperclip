@@ -1,7 +1,8 @@
 import type { UsageSummary } from "@paperclipai/adapter-utils";
 import { asString, asNumber, parseObject, parseJson } from "@paperclipai/adapter-utils/server-utils";
 
-const CLAUDE_AUTH_REQUIRED_RE = /(?:not\s+logged\s+in|please\s+log\s+in|please\s+run\s+`?claude\s+login`?|login\s+required|requires\s+login|unauthorized|authentication\s+required)/i;
+const CLAUDE_AUTH_REQUIRED_RE =
+  /(?:not\s+logged\s+in|please\s+log\s+in|(?:please\s+)?run\s+`?claude(?:\s+auth)?\s+login`?|claude\s+setup-token|login\s+required|requires\s+login|unauthorized|authentication\s+required|failed\s+to\s+authenticate|login\s+reached\s+its\s+time\s+limit|oauth\s+token\s+(?:has\s+)?expired|refresh\s+token\s+(?:has\s+)?(?:expired|revoked|invalid)|invalid\s+authentication\s+credentials|authentication_error|invalid_grant)/i;
 const URL_RE = /(https?:\/\/[^\s'"`<>()[\]{};,!?]+[^\s'"`<>()[\]{};,!.?:]+)/gi;
 
 export function parseClaudeStreamJson(stdout: string) {
@@ -125,7 +126,14 @@ export function detectClaudeLoginRequired(input: {
   stderr: string;
 }): { requiresLogin: boolean; loginUrl: string | null } {
   const resultText = asString(input.parsed?.result, "").trim();
-  const messages = [resultText, ...extractClaudeErrorMessages(input.parsed ?? {}), input.stdout, input.stderr]
+  const errorMessages = extractClaudeErrorMessages(input.parsed ?? {});
+  // When structured JSON result/errors are present, avoid scanning raw stdout
+  // so earlier tool_result lines quoting "unauthorized" don't trigger false positives.
+  const hasStructuredFailureText = Boolean(input.parsed) && (resultText.length > 0 || errorMessages.length > 0);
+  const sources = hasStructuredFailureText
+    ? [resultText, ...errorMessages, input.stderr]
+    : [resultText, ...errorMessages, input.stdout, input.stderr];
+  const messages = sources
     .join("\n")
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -134,7 +142,7 @@ export function detectClaudeLoginRequired(input: {
   const requiresLogin = messages.some((line) => CLAUDE_AUTH_REQUIRED_RE.test(line));
   return {
     requiresLogin,
-    loginUrl: extractClaudeLoginUrl([input.stdout, input.stderr].join("\n")),
+    loginUrl: extractClaudeLoginUrl([resultText, ...errorMessages, input.stdout, input.stderr].join("\n")),
   };
 }
 
