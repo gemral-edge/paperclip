@@ -50,8 +50,8 @@ function ProviderTabLabel({ provider, rows }: { provider: string; rows: CostByPr
   return (
     <span className="flex items-center gap-1.5">
       <span>{providerDisplayName(provider)}</span>
-      <span className="font-mono text-xs text-muted-foreground">{formatTokens(totalTokens)}</span>
-      <span className="text-xs text-muted-foreground">{formatCents(totalCost)}</span>
+      <span className="text-xs text-muted-foreground tabular-nums">{formatTokens(totalTokens)}</span>
+      <span className="text-xs text-muted-foreground tabular-nums">{formatCents(totalCost)}</span>
     </span>
   );
 }
@@ -62,8 +62,8 @@ function BillerTabLabel({ biller, rows }: { biller: string; rows: CostByBiller[]
   return (
     <span className="flex items-center gap-1.5">
       <span>{providerDisplayName(biller)}</span>
-      <span className="font-mono text-xs text-muted-foreground">{formatTokens(totalTokens)}</span>
-      <span className="text-xs text-muted-foreground">{formatCents(totalCost)}</span>
+      <span className="text-xs text-muted-foreground tabular-nums">{formatTokens(totalTokens)}</span>
+      <span className="text-xs text-muted-foreground tabular-nums">{formatCents(totalCost)}</span>
     </span>
   );
 }
@@ -472,8 +472,8 @@ export function Costs() {
             <span>All providers</span>
             {providerKeys.length > 0 ? (
               <>
-                <span className="font-mono text-xs text-muted-foreground">{formatTokens(allTokens)}</span>
-                <span className="text-xs text-muted-foreground">{formatCents(allCents)}</span>
+                <span className="text-xs text-muted-foreground tabular-nums">{formatTokens(allTokens)}</span>
+                <span className="text-xs text-muted-foreground tabular-nums">{formatCents(allCents)}</span>
               </>
             ) : null}
           </span>
@@ -504,8 +504,8 @@ export function Costs() {
             <span>All billers</span>
             {billerKeys.length > 0 ? (
               <>
-                <span className="font-mono text-xs text-muted-foreground">{formatTokens(allTokens)}</span>
-                <span className="text-xs text-muted-foreground">{formatCents(allCents)}</span>
+                <span className="text-xs text-muted-foreground tabular-nums">{formatTokens(allTokens)}</span>
+                <span className="text-xs text-muted-foreground tabular-nums">{formatCents(allCents)}</span>
               </>
             ) : null}
           </span>
@@ -559,6 +559,8 @@ export function Costs() {
                   key={key}
                   variant={preset === key ? "secondary" : "ghost"}
                   size="sm"
+                  aria-pressed={preset === key}
+                  className="min-h-[44px] sm:min-h-0"
                   onClick={() => setPreset(key)}
                 >
                   {PRESET_LABELS[key]}
@@ -574,7 +576,7 @@ export function Costs() {
                 aria-label="Start date"
                 value={customFrom}
                 onChange={(event) => setCustomFrom(event.target.value)}
-                className="h-9 rounded-md border border-input bg-background px-3 text-base sm:text-sm text-foreground"
+                className="min-h-[44px] sm:min-h-0 sm:h-9 rounded-md border border-input bg-background px-3 text-base sm:text-sm text-foreground"
               />
               <span className="text-sm text-muted-foreground">to</span>
               <input
@@ -582,7 +584,7 @@ export function Costs() {
                 aria-label="End date"
                 value={customTo}
                 onChange={(event) => setCustomTo(event.target.value)}
-                className="h-9 rounded-md border border-input bg-background px-3 text-base sm:text-sm text-foreground"
+                className="min-h-[44px] sm:min-h-0 sm:h-9 rounded-md border border-input bg-background px-3 text-base sm:text-sm text-foreground"
               />
             </div>
           ) : null}
@@ -628,7 +630,7 @@ export function Costs() {
       {mutationError ? (
         <div role="alert" className="flex items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
           <span>{mutationError}</span>
-          <Button type="button" size="sm" variant="ghost" onClick={() => setMutationError(null)}>
+          <Button type="button" size="sm" variant="ghost" className="min-h-[44px] sm:min-h-0" onClick={() => setMutationError(null)}>
             Dismiss
           </Button>
         </div>
@@ -636,11 +638,11 @@ export function Costs() {
 
       <Tabs value={mainTab} onValueChange={(value) => setMainTab(value as typeof mainTab)} className="min-w-0">
         <TabsList variant="line" className="flex w-full max-w-full justify-start overflow-x-auto overflow-y-hidden">
-          <TabsTrigger value="overview" className="shrink-0">Overview</TabsTrigger>
-          <TabsTrigger value="budgets" className="shrink-0">Budgets</TabsTrigger>
-          <TabsTrigger value="providers" className="shrink-0">Providers</TabsTrigger>
-          <TabsTrigger value="billers" className="shrink-0">Billers</TabsTrigger>
-          <TabsTrigger value="finance" className="shrink-0">Finance</TabsTrigger>
+          <TabsTrigger value="overview" className="shrink-0 min-h-[44px] sm:min-h-0">Overview</TabsTrigger>
+          <TabsTrigger value="budgets" className="shrink-0 min-h-[44px] sm:min-h-0">Budgets</TabsTrigger>
+          <TabsTrigger value="providers" className="shrink-0 min-h-[44px] sm:min-h-0">Providers</TabsTrigger>
+          <TabsTrigger value="billers" className="shrink-0 min-h-[44px] sm:min-h-0">Billers</TabsTrigger>
+          <TabsTrigger value="finance" className="shrink-0 min-h-[44px] sm:min-h-0">Finance</TabsTrigger>
         </TabsList>
 
         <TabsContent value="overview" className="mt-4 space-y-4">
@@ -655,6 +657,7 @@ export function Costs() {
                 type="button"
                 size="sm"
                 variant="outline"
+                className="min-h-[44px] sm:min-h-0"
                 onClick={() => {
                   refetchSpend();
                   refetchFinance();
@@ -763,7 +766,7 @@ export function Costs() {
                               <button
                                 type="button"
                                 aria-expanded={isExpanded}
-                                className="flex w-full items-start justify-between gap-3 text-left cursor-pointer select-none"
+                                className="flex min-h-[44px] sm:min-h-0 w-full items-start justify-between gap-3 text-left cursor-pointer select-none"
                                 onClick={() => toggleAgent(row.agentId)}
                               >
                                 <div className="flex min-w-0 items-center gap-2">
@@ -890,7 +893,7 @@ export function Costs() {
           ) : budgetError ? (
             <div role="alert" className="flex items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
               <span>{budgetError instanceof Error ? budgetError.message : "Failed to load budget policies."}</span>
-              <Button type="button" size="sm" variant="outline" onClick={() => refetchBudgets()}>
+              <Button type="button" size="sm" variant="outline" className="min-h-[44px] sm:min-h-0" onClick={() => refetchBudgets()}>
                 Retry
               </Button>
             </div>
@@ -1012,7 +1015,7 @@ export function Costs() {
           ) : providerError ? (
             <div role="alert" className="flex items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
               <span>{providerError instanceof Error ? providerError.message : "Failed to load provider usage."}</span>
-              <Button type="button" size="sm" variant="outline" onClick={() => refetchProvider()}>
+              <Button type="button" size="sm" variant="outline" className="min-h-[44px] sm:min-h-0" onClick={() => refetchProvider()}>
                 Retry
               </Button>
             </div>
@@ -1074,7 +1077,7 @@ export function Costs() {
           ) : billerError ? (
             <div role="alert" className="flex items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
               <span>{billerError instanceof Error ? billerError.message : "Failed to load biller spend."}</span>
-              <Button type="button" size="sm" variant="outline" onClick={() => refetchBiller()}>
+              <Button type="button" size="sm" variant="outline" className="min-h-[44px] sm:min-h-0" onClick={() => refetchBiller()}>
                 Retry
               </Button>
             </div>
@@ -1136,7 +1139,7 @@ export function Costs() {
           ) : financeError ? (
             <div role="alert" className="flex items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
               <span>{financeError instanceof Error ? financeError.message : "Failed to load finance events."}</span>
-              <Button type="button" size="sm" variant="outline" onClick={() => refetchFinance()}>
+              <Button type="button" size="sm" variant="outline" className="min-h-[44px] sm:min-h-0" onClick={() => refetchFinance()}>
                 Retry
               </Button>
             </div>

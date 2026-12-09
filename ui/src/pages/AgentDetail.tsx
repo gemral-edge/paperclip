@@ -840,12 +840,12 @@ export function AgentDetail() {
             value={agent.icon}
             onChange={(icon) => updateIcon.mutate(icon)}
           >
-            <button className="shrink-0 flex items-center justify-center h-12 w-12 rounded-lg bg-accent hover:bg-accent/80 transition-colors">
-              <AgentIcon icon={agent.icon} className="h-6 w-6" />
+            <button type="button" aria-label="Change agent icon" className="shrink-0 flex items-center justify-center h-12 w-12 rounded-lg bg-accent hover:bg-accent/80 transition-colors">
+              <AgentIcon icon={agent.icon} className="h-6 w-6" aria-hidden="true" />
             </button>
           </AgentIconPicker>
           <div className="min-w-0">
-            <h2 className="text-2xl font-bold truncate">{agent.name}</h2>
+            <h1 className="text-2xl font-bold truncate">{agent.name}</h1>
             <p className="text-sm text-muted-foreground truncate">
               {roleLabels[agent.role] ?? agent.role}
               {agent.title ? ` - ${agent.title}` : ""}
@@ -856,9 +856,11 @@ export function AgentDetail() {
           <Button
             variant="outline"
             size="sm"
+            aria-label="Assign Task"
+            className="min-h-[44px] sm:min-h-0"
             onClick={() => openNewIssue({ assigneeAgentId: agent.id })}
           >
-            <Plus className="h-3.5 w-3.5 sm:mr-1" />
+            <Plus className="h-3.5 w-3.5 sm:mr-1" aria-hidden="true" />
             <span className="hidden sm:inline">Assign Task</span>
           </Button>
           <Button
@@ -867,9 +869,10 @@ export function AgentDetail() {
             onClick={() => agentAction.mutate("invoke")}
             disabled={isRunHeartbeatDisabled(agent.status, agentAction.isPending)}
             aria-label="Run Heartbeat"
+            className="min-h-[44px] sm:min-h-0"
             title={agent.status === "paused" ? "Agent đang tạm dừng — bấm Resume trước khi chạy heartbeat" : "Chạy heartbeat ngay (Run Heartbeat)"}
           >
-            <Play className="h-3.5 w-3.5 sm:mr-1" />
+            <Play className="h-3.5 w-3.5 sm:mr-1" aria-hidden="true" />
             <span className="hidden sm:inline">Run Heartbeat</span>
           </Button>
           {/* Pause/Resume = 1 nút bật-tắt (chị Jennie 11/11/2026). disabled theo SSOT
@@ -880,12 +883,13 @@ export function AgentDetail() {
             onClick={() => agentAction.mutate(pauseToggleAction(agent.status))}
             disabled={isPauseToggleDisabled(agent.status, agentAction.isPending)}
             aria-label={pauseToggleAction(agent.status) === "resume" ? "Resume" : "Pause"}
+            className="min-h-[44px] sm:min-h-0"
             title={pauseToggleAction(agent.status) === "resume" ? "Tiếp tục chạy agent (Resume)" : "Tạm dừng agent (Pause)"}
           >
             {pauseToggleAction(agent.status) === "resume" ? (
-              <Play className="h-3.5 w-3.5 sm:mr-1" />
+              <Play className="h-3.5 w-3.5 sm:mr-1" aria-hidden="true" />
             ) : (
-              <Pause className="h-3.5 w-3.5 sm:mr-1" />
+              <Pause className="h-3.5 w-3.5 sm:mr-1" aria-hidden="true" />
             )}
             <span className="hidden sm:inline">
               {pauseToggleAction(agent.status) === "resume" ? "Resume" : "Pause"}
@@ -908,39 +912,42 @@ export function AgentDetail() {
           {/* Overflow menu */}
           <Popover open={moreOpen} onOpenChange={setMoreOpen}>
             <PopoverTrigger asChild>
-              <Button variant="ghost" size="icon-xs">
-                <MoreHorizontal className="h-4 w-4" />
+              <Button variant="ghost" size="icon-xs" aria-label="More agent actions" className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0">
+                <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
               </Button>
             </PopoverTrigger>
             <PopoverContent className="w-44 p-1" align="end">
               <button
-                className="flex items-center gap-2 w-full px-2 py-1.5 text-xs rounded hover:bg-accent/50"
+                type="button"
+                className="flex min-h-[44px] sm:min-h-0 items-center gap-2 w-full px-2 py-1.5 text-xs rounded hover:bg-accent/50"
                 onClick={() => {
                   void copyToClipboard(agent.id);
                   setMoreOpen(false);
                 }}
               >
-                <Copy className="h-3 w-3" />
+                <Copy className="h-3 w-3" aria-hidden="true" />
                 Copy Agent ID
               </button>
               <button
-                className="flex items-center gap-2 w-full px-2 py-1.5 text-xs rounded hover:bg-accent/50"
+                type="button"
+                className="flex min-h-[44px] sm:min-h-0 items-center gap-2 w-full px-2 py-1.5 text-xs rounded hover:bg-accent/50"
                 onClick={() => {
                   resetTaskSession.mutate(null);
                   setMoreOpen(false);
                 }}
               >
-                <RotateCcw className="h-3 w-3" />
+                <RotateCcw className="h-3 w-3" aria-hidden="true" />
                 Reset Sessions
               </button>
               <button
-                className="flex items-center gap-2 w-full px-2 py-1.5 text-xs rounded hover:bg-accent/50 text-destructive"
+                type="button"
+                className="flex min-h-[44px] sm:min-h-0 items-center gap-2 w-full px-2 py-1.5 text-xs rounded hover:bg-accent/50 text-destructive"
                 onClick={() => {
                   agentAction.mutate("terminate");
                   setMoreOpen(false);
                 }}
               >
-                <Trash2 className="h-3 w-3" />
+                <Trash2 className="h-3 w-3" aria-hidden="true" />
                 Terminate
               </button>
             </PopoverContent>
@@ -1305,8 +1312,8 @@ function AgentOverview({
       {/* Recent Issues */}
       <div className="space-y-3">
         <div className="flex items-center justify-between">
-          <h3 className="text-sm font-medium">Recent Issues</h3>
-          <Link to={`/issues?assignee=${agentId}`} className="text-xs text-muted-foreground hover:text-foreground transition-colors">
+          <h2 className="text-sm font-medium">Recent Issues</h2>
+          <Link to={`/issues?assignee=${agentId}`} className="inline-flex min-h-[44px] sm:min-h-0 items-center text-xs text-muted-foreground hover:text-foreground transition-colors">
             See All &rarr;
           </Link>
         </div>
@@ -1345,7 +1352,7 @@ function AgentOverview({
                   title={issue.title}
                   to={`/issues/${issue.identifier ?? issue.id}`}
                   leading={
-                    <div className="flex items-center gap-3 w-[240px] shrink-0">
+                    <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-3 w-auto sm:w-[240px] shrink-0">
                       <span
                         className="text-[11px] text-muted-foreground min-w-[60px] truncate"
                         title={`Created by ${creatorLabel}`}
@@ -1372,7 +1379,7 @@ function AgentOverview({
 
       {/* Costs */}
       <div className="space-y-3">
-        <h3 className="text-sm font-medium">Costs</h3>
+        <h2 className="text-sm font-medium">Costs</h2>
         <CostsSection runtimeState={runtimeState} runs={runs} />
       </div>
     </div>
