@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { classifyCronCatchUp, shouldDeferForTickBudget, shouldSkipTimerForBlockedOnly } from "../services/cron-catch-up.ts";
+import {
+  classifyCronCatchUp,
+  hasCatchUpBeyondGrace,
+  shouldDeferForTickBudget,
+  shouldKeepCronBaselineOnResume,
+  shouldSkipTimerForBlockedOnly,
+} from "../services/cron-catch-up.ts";
 
 const H = 3_600_000;
 const GRACE = H;
@@ -67,5 +73,95 @@ describe("shouldSkipTimerForBlockedOnly (cron agents not silenced by blocked iss
   });
   it("no issues at all fires", () => {
     expect(shouldSkipTimerForBlockedOnly({ hasCron: false, hasActionable: false, hasBlocked: false })).toBe(false);
+  });
+});
+
+describe("catchUpBeyondGrace (GEM-3792)", () => {
+  it("fires late beyond grace when catchUpBeyondGrace=true even if silence < 24h; otherwise skips stale", () => {
+    const processStart = 18 * H;
+    const next = 16 * H; // slot 2h before now (beyond 1h grace, before processStart)
+    const now = 18 * H;
+    const baseline = now - 16 * H; // < 24h (e.g. 2x/day CEO cron)
+    expect(
+      classifyCronCatchUp({
+        nextMs: next,
+        nowMs: now,
+        graceMs: GRACE,
+        processStartMs: processStart,
+        baselineMs: baseline,
+        catchUpBeyondGrace: true,
+      }),
+    ).toBe("fire_late");
+    expect(
+      classifyCronCatchUp({
+        nextMs: next,
+        nowMs: now,
+        graceMs: GRACE,
+        processStartMs: processStart,
+        baselineMs: baseline,
+        catchUpBeyondGrace: false,
+      }),
+    ).toBe("skip_stale");
+    expect(
+      classifyCronCatchUp({
+        nextMs: next,
+        nowMs: now,
+        graceMs: GRACE,
+        processStartMs: processStart,
+        baselineMs: baseline,
+      }),
+    ).toBe("skip_stale");
+  });
+
+  it("still fires normally (not marked late) when within grace", () => {
+    const processStart = 18 * H;
+    const next = 17 * H + 40 * 60_000; // 20m late <= 1h grace
+    expect(
+      classifyCronCatchUp({
+        nextMs: next,
+        nowMs: 18 * H,
+        graceMs: GRACE,
+        processStartMs: processStart,
+        baselineMs: 2 * H,
+        catchUpBeyondGrace: true,
+      }),
+    ).toBe("fire");
+  });
+
+  it("hasCatchUpBeyondGrace only accepts literal boolean true", () => {
+    expect(hasCatchUpBeyondGrace({ heartbeat: { catchUpBeyondGrace: true } })).toBe(true);
+    expect(hasCatchUpBeyondGrace({ heartbeat: { catchUpBeyondGrace: "true" } })).toBe(false);
+    expect(hasCatchUpBeyondGrace({ heartbeat: { catchUpBeyondGrace: 1 } })).toBe(false);
+    expect(hasCatchUpBeyondGrace({ heartbeat: { catchUpBeyondGrace: false } })).toBe(false);
+    expect(hasCatchUpBeyondGrace({})).toBe(false);
+    expect(hasCatchUpBeyondGrace(null)).toBe(false);
+  });
+
+  it("shouldKeepCronBaselineOnResume preserves baseline across short pauses when catchUpBeyondGrace=true", () => {
+    const now = 1_000 * H;
+    expect(
+      shouldKeepCronBaselineOnResume({
+        hasCron: true,
+        lastHeartbeatAtMs: now - 16 * H,
+        nowMs: now,
+        catchUpBeyondGrace: true,
+      }),
+    ).toBe(true);
+    expect(
+      shouldKeepCronBaselineOnResume({
+        hasCron: true,
+        lastHeartbeatAtMs: now - 16 * H,
+        nowMs: now,
+        catchUpBeyondGrace: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldKeepCronBaselineOnResume({
+        hasCron: false,
+        lastHeartbeatAtMs: now - 16 * H,
+        nowMs: now,
+        catchUpBeyondGrace: true,
+      }),
+    ).toBe(false);
   });
 });

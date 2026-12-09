@@ -17,7 +17,7 @@ import { conflict, notFound, unprocessable } from "../errors.js";
 import { normalizeAgentPermissions } from "./agent-permissions.js";
 import { REDACTED_EVENT_VALUE, sanitizeRecord } from "../redaction.js";
 import { uuidAny } from "./sql-any.js";
-import { hasValidCronSchedule, shouldKeepCronBaselineOnResume } from "./cron-catch-up.js";
+import { hasCatchUpBeyondGrace, hasValidCronSchedule, shouldKeepCronBaselineOnResume } from "./cron-catch-up.js";
 
 function hashToken(token: string) {
   return createHash("sha256").update(token).digest("hex");
@@ -446,6 +446,7 @@ export function agentService(db: Db) {
         hasCron: hasValidCronSchedule(existing.runtimeConfig),
         lastHeartbeatAtMs: existing.lastHeartbeatAt ? new Date(existing.lastHeartbeatAt).getTime() : null,
         nowMs: now.getTime(),
+        catchUpBeyondGrace: hasCatchUpBeyondGrace(existing.runtimeConfig),
       });
 
       const updated = await db

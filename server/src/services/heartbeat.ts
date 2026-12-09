@@ -2252,6 +2252,10 @@ export function heartbeatService(db: Db) {
       // restarted at 07:30 still fires, but a restart at 14:00 does NOT run the
       // "morning" job in the afternoon. Set 0 to disable the guard (legacy always-fire).
       catchUpGraceSec: Math.max(0, asNumber(heartbeat.catchUpGraceSec, 3600)),
+      // GEM-3792 (IMP-1209-W187-01): per-agent opt-in (e.g. CEO) to catch up once
+      // beyond catchUpGraceSec after server downtime instead of skipping stale slots.
+      // Claim-on-enqueue advances lastHeartbeatAt = now (BufferOne: never stacks).
+      catchUpBeyondGrace: asBoolean(heartbeat.catchUpBeyondGrace, false),
       wakeOnDemand: asBoolean(heartbeat.wakeOnDemand ?? heartbeat.wakeOnAssignment ?? heartbeat.wakeOnOnDemand ?? heartbeat.wakeOnAutomation, true),
       maxConcurrentRuns: normalizeMaxConcurrentRuns(heartbeat.maxConcurrentRuns),
     };
@@ -6025,6 +6029,7 @@ export function heartbeatService(db: Db) {
               processStartMs: effectiveProcessStartMs,
               // GEM-3119: last run ≥ 24h ago → the period is lost; catch up once.
               baselineMs: baseline.getTime(),
+              catchUpBeyondGrace: policy.catchUpBeyondGrace,
             });
             if (decision === "skip_stale") {
               staleResyncIds.push(agent.id);
@@ -6038,8 +6043,16 @@ export function heartbeatService(db: Db) {
               if (decision === "fire_late") {
                 reason = `cron_elapsed_late:${policy.cronExpression}`;
                 logger.warn(
-                  { agentId: agent.id, cron: policy.cronExpression, lateMs, graceMs },
-                  "[tickTimers] Firing late cron slot missed during scheduler tick outage",
+                  {
+                    agentId: agent.id,
+                    cron: policy.cronExpression,
+                    lateMs,
+                    graceMs,
+                    ...(policy.catchUpBeyondGrace ? { catchUpBeyondGrace: true } : {}),
+                  },
+                  policy.catchUpBeyondGrace && next.getTime() < effectiveProcessStartMs
+                    ? "[tickTimers] Firing late cron slot beyond grace (catchUpBeyondGrace)"
+                    : "[tickTimers] Firing late cron slot missed during scheduler tick outage",
                 );
               }
             }

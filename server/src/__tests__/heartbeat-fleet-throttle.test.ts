@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   agents,
@@ -384,7 +384,10 @@ describeEmbeddedPostgres("heartbeat fleet throttle (company-wide)", () => {
         await db.execute(sql`truncate table companies cascade`);
         break;
       } catch (err) {
-        if ((err as { code?: string }).code !== "40P01" || attempt >= 4) throw err;
+        const pgCode =
+          (err as { code?: string; cause?: { code?: string } })?.code ??
+          (err as { cause?: { code?: string } })?.cause?.code;
+        if (pgCode !== "40P01" || attempt >= 6) throw err;
         await new Promise((resolve) => setTimeout(resolve, 500));
       }
     }
@@ -1008,5 +1011,103 @@ describeEmbeddedPostgres("heartbeat fleet throttle (company-wide)", () => {
     // At processStartMs + jitterMs: fires on the first eligible post-restart tick.
     const onOffset = await svc.tickTimers(new Date(processStartMs + jitterMs), { processStartMs });
     expect(onOffset.enqueued).toBe(1);
+  }, 60_000);
+
+  it("GEM-3792: catchUpBeyondGrace fires exactly 1 late timer run at lateMs=2h while default agent skips", async () => {
+    const companyId = await seedCompany();
+    setFleetEnv({
+      PAPERCLIP_FLEET_MAX_RUNNING: "0",
+      PAPERCLIP_FLEET_STARTS_PER_10MIN: "0",
+      PAPERCLIP_FLEET_TIMER_WAKES_PER_HOUR: "0",
+      PAPERCLIP_HEARTBEAT_JITTER_MAX_SEC: "0",
+    });
+    const ceoId = await seedAgent(companyId, "CEO Coordinator", {
+      cronExpression: "20 11,21 * * *",
+      catchUpGraceSec: 3600,
+      catchUpBeyondGrace: true,
+    });
+    const plainId = await seedAgent(companyId, "Plain Twice Daily", {
+      cronExpression: "20 11,21 * * *",
+      catchUpGraceSec: 3600,
+    });
+
+    // Previous slot ran 2026-12-08 21:20 local; next slot is 2026-12-09 11:20 local.
+    // Server starts at 13:16 and ticks at 13:20 -> lateMs=2h (> 1h grace), silence=16h (< 24h).
+    const baseline = new Date(2026, 11, 8, 21, 20, 0);
+    await db
+      .update(agents)
+      .set({ lastHeartbeatAt: baseline })
+      .where(sql`${agents.id} in (${ceoId}, ${plainId})`);
+    const processStartMs = new Date(2026, 11, 9, 13, 16, 0).getTime();
+    const now = new Date(2026, 11, 9, 13, 20, 0);
+
+    const first = await svc.tickTimers(now, { processStartMs });
+    expect(first.enqueued).toBe(1);
+    expect(first.staleSkipped).toBe(1);
+
+    const timerRuns = await db
+      .select({
+        agentId: heartbeatRuns.agentId,
+        contextSnapshot: heartbeatRuns.contextSnapshot,
+      })
+      .from(heartbeatRuns)
+      .where(and(eq(heartbeatRuns.companyId, companyId), eq(heartbeatRuns.invocationSource, "timer")));
+    expect(timerRuns).toHaveLength(1);
+    expect(timerRuns[0]?.agentId).toBe(ceoId);
+    expect((timerRuns[0]?.contextSnapshot as Record<string, unknown>)?.late).toBe(true);
+    expect((timerRuns[0]?.contextSnapshot as Record<string, unknown>)?.reason).toBe(
+      "cron_elapsed_late:20 11,21 * * *",
+    );
+
+    const updatedAgents = await db
+      .select({ id: agents.id, lastHeartbeatAt: agents.lastHeartbeatAt })
+      .from(agents)
+      .where(sql`${agents.id} in (${ceoId}, ${plainId})`);
+    for (const row of updatedAgents) {
+      expect(row.lastHeartbeatAt?.getTime()).toBe(now.getTime());
+    }
+
+    // Second tick 1 minute later must NOT stack another run (BufferOne).
+    const second = await svc.tickTimers(new Date(now.getTime() + 60_000), { processStartMs });
+    expect(second.enqueued).toBe(0);
+
+    const runsAfterSecond = await db
+      .select({ id: heartbeatRuns.id })
+      .from(heartbeatRuns)
+      .where(and(eq(heartbeatRuns.companyId, companyId), eq(heartbeatRuns.invocationSource, "timer")));
+    expect(runsAfterSecond).toHaveLength(1);
+  }, 60_000);
+
+  it("GEM-3792: catchUpBeyondGrace collapses multiple missed slots into 1 run (BufferOne)", async () => {
+    const companyId = await seedCompany();
+    setFleetEnv({
+      PAPERCLIP_FLEET_MAX_RUNNING: "0",
+      PAPERCLIP_FLEET_STARTS_PER_10MIN: "0",
+      PAPERCLIP_FLEET_TIMER_WAKES_PER_HOUR: "0",
+      PAPERCLIP_HEARTBEAT_JITTER_MAX_SEC: "0",
+    });
+    const ceoId = await seedAgent(companyId, "CEO Multi Missed", {
+      cronExpression: "20 11,21 * * *",
+      catchUpGraceSec: 3600,
+      catchUpBeyondGrace: true,
+    });
+
+    // Missed 3 slots: 08/12 11:20, 08/12 21:20, 09/12 11:20.
+    const baseline = new Date(2026, 11, 7, 21, 20, 0);
+    await db.update(agents).set({ lastHeartbeatAt: baseline }).where(eq(agents.id, ceoId));
+    const processStartMs = new Date(2026, 11, 9, 13, 16, 0).getTime();
+    const now = new Date(2026, 11, 9, 13, 20, 0);
+
+    const first = await svc.tickTimers(now, { processStartMs });
+    expect(first.enqueued).toBe(1);
+    const second = await svc.tickTimers(new Date(now.getTime() + 60_000), { processStartMs });
+    expect(second.enqueued).toBe(0);
+
+    const timerRuns = await db
+      .select({ id: heartbeatRuns.id, agentId: heartbeatRuns.agentId })
+      .from(heartbeatRuns)
+      .where(and(eq(heartbeatRuns.companyId, companyId), eq(heartbeatRuns.invocationSource, "timer")));
+    expect(timerRuns).toHaveLength(1);
+    expect(timerRuns[0]?.agentId).toBe(ceoId);
   }, 60_000);
 });

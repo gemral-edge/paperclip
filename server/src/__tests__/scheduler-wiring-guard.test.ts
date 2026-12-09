@@ -56,4 +56,12 @@ describe("scheduler wiring guard (GEM-1443)", () => {
     expect(hb).toMatch(/shouldSkipTimerForBlockedOnly\(\{\s*hasCron:\s*Boolean\(pending\.policy\.cron\)/);
     expect(hb).not.toMatch(/if \(!flags\.hasActionable && flags\.hasBlocked\)/);
   });
+
+  it("GEM-3792: catchUpBeyondGrace stays parsed in heartbeat.ts and wired into classifyCronCatchUp + agents.resume", () => {
+    const hb = src("services/heartbeat.ts");
+    expect(hb).toMatch(/catchUpBeyondGrace:\s*asBoolean\(heartbeat\.catchUpBeyondGrace,\s*false\)/);
+    expect(hb).toMatch(/catchUpBeyondGrace:\s*policy\.catchUpBeyondGrace/);
+    const agentsSvc = src("services/agents.ts");
+    expect(agentsSvc).toMatch(/catchUpBeyondGrace:\s*hasCatchUpBeyondGrace\(existing\.runtimeConfig\)/);
+  });
 });

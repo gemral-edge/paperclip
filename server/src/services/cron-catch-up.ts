@@ -20,6 +20,11 @@
  * ≥ 24h old has lost its period; skipping again pushes it to tomorrow (2 days dark).
  * Such a slot fires once, flagged late (one run only: enqueue moves the baseline to
  * now, so nextCronTick lands on the next future slot — Temporal "BufferOne").
+ *
+ * GEM-3792 (IMP-1209-W187-01): per-agent opt-in `catchUpBeyondGrace` (for multi-slot
+ * coordinators like CEO running 2x/day, where <24h silence skips the missed slot)
+ * allows catching up once (`fire_late`, BufferOne) beyond `catchUpGraceSec` after
+ * server downtime instead of dropping the slot.
  */
 import { validateCron } from "./cron.js";
 
@@ -27,6 +32,13 @@ export type CronCatchUpDecision = "fire" | "fire_late" | "skip_stale";
 
 /** Gap since the last run after which a missed cron slot is always caught up once. */
 export const CRON_PERIOD_LOSS_CATCHUP_MS = 24 * 60 * 60 * 1000;
+
+/** GEM-3792: strict boolean check mirroring parseHeartbeatPolicy.catchUpBeyondGrace. */
+export function hasCatchUpBeyondGrace(runtimeConfig: unknown): boolean {
+  const rc = runtimeConfig && typeof runtimeConfig === "object" ? (runtimeConfig as Record<string, unknown>) : {};
+  const hb = rc.heartbeat && typeof rc.heartbeat === "object" ? (rc.heartbeat as Record<string, unknown>) : {};
+  return hb.catchUpBeyondGrace === true;
+}
 
 export function classifyCronCatchUp(input: {
   nextMs: number;
@@ -36,11 +48,14 @@ export function classifyCronCatchUp(input: {
   processStartMs: number;
   /** agent lastHeartbeatAt (last run / enqueue); omitted = legacy grace-only rule */
   baselineMs?: number;
+  /** GEM-3792: per-agent opt-in to catch up once beyond grace after downtime (BufferOne) */
+  catchUpBeyondGrace?: boolean;
 }): CronCatchUpDecision {
-  const { nextMs, nowMs, graceMs, processStartMs, baselineMs } = input;
+  const { nextMs, nowMs, graceMs, processStartMs, baselineMs, catchUpBeyondGrace } = input;
   const lateMs = nowMs - nextMs;
   if (graceMs <= 0 || lateMs <= graceMs) return "fire";
   if (nextMs >= processStartMs) return "fire_late";
+  if (catchUpBeyondGrace === true) return "fire_late";
   if (baselineMs !== undefined && nowMs - baselineMs >= CRON_PERIOD_LOSS_CATCHUP_MS) return "fire_late";
   return "skip_stale";
 }
@@ -69,8 +84,10 @@ export function shouldKeepCronBaselineOnResume(input: {
   hasCron: boolean;
   lastHeartbeatAtMs: number | null;
   nowMs: number;
+  catchUpBeyondGrace?: boolean;
 }): boolean {
   if (!input.hasCron || input.lastHeartbeatAtMs === null) return false;
+  if (input.catchUpBeyondGrace === true) return true;
   return input.nowMs - input.lastHeartbeatAtMs >= CRON_PERIOD_LOSS_CATCHUP_MS;
 }
 
